@@ -6,6 +6,7 @@
 //  - 24 kHz 16-bit mono PCM native audio output + input/output transcriptions + barge-in interruption
 //  - Google Search grounding + Roamies tool calling (toolCall → toolResponse)
 //  - Drop-in GeminiLiveVoice adapter matching GeminiVoice (open/say/end/abort)
+//  - geminiTranscribeAudio (zero-ONNX Marathi/Hindi/English Ctrl+Alt STT via Gemini 2.5 Flash)
 
 export const GEMINI_LIVE_WS_BASE =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
@@ -328,7 +329,7 @@ export class GeminiLiveSession {
 
 /**
  * Drop-in speaker.mjs Voice adapter powered by Gemini Live WebSocket.
- * Matches GeminiVoice / FishVoice contract: open(), say(text), end(), abort().
+ * Matches GeminiVoice contract: open(), say(text), end(), abort().
  */
 export class GeminiLiveVoice {
   constructor({
@@ -414,4 +415,36 @@ export class GeminiLiveVoice {
     err.heard = this.heard;
     this.onError?.(err);
   }
+}
+
+/**
+ * Transcribe a 16 kHz mono WAV audio clip (base64) using Gemini 2.5 Flash multimodal API.
+ * Replaces the 670 MB offline Parakeet/ONNX model with native Marathi, Hindi & English accuracy.
+ */
+export async function geminiTranscribeAudio(wavBase64, {
+  key,
+  model = 'gemini-2.5-flash',
+  fetchImpl = fetch,
+} = {}) {
+  if (!key) throw new Error('Gemini API key is required for speech transcription.');
+  if (!wavBase64) return '';
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+  const res = await fetchImpl(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{
+        role: 'user',
+        parts: [
+          { text: 'Transcribe this spoken audio verbatim in the exact language spoken (Marathi, Hindi, Hinglish, or English). Output ONLY the transcribed words with no extra commentary.' },
+          { inlineData: { mimeType: 'audio/wav', data: wavBase64 } },
+        ],
+      }],
+      generationConfig: { temperature: 0 },
+    }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json?.error?.message ?? `Gemini transcription failed (${res.status})`);
+  const parts = json?.candidates?.[0]?.content?.parts ?? [];
+  return parts.map((p) => p.text ?? '').join('').trim();
 }

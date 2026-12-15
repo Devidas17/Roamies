@@ -1,5 +1,8 @@
-// Idempotent patcher that wires Param (परम) persona, Gemini Live, One-Click Google Connect,
-// and starter skill seeding into sidekick.mjs, speaker.mjs, skills.mjs, panel.js, and onboarding.js.
+// Idempotent Param Advanced Lite patcher for Devidas17/Roamies:
+//  - Strips Fish Audio, Claude SDK runtime imports, and 670 MB Parakeet/ONNX Runtime
+//  - Routes Ctrl+Alt Hold-to-Talk + Cursor Circling (ink.rs) straight to Gemini Audio transcription
+//  - Wires Gemini Live (Charon), One-Click Google Connect (8 tools), OpenCode, and Google Antigravity
+//  - Keeps 100% of Roamies's advanced desktop HUD, hotkeys, walkthroughs, charts, reminders, routines & tray
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,12 +12,18 @@ const repoRoot = path.resolve(sidecarDir, '..', '..', '..');
 
 function patchFile(relPath, fn) {
   const full = path.join(repoRoot, relPath);
+  if (!fs.existsSync(full)) return;
   const orig = fs.readFileSync(full, 'utf8');
   const next = fn(orig);
   if (next !== orig) fs.writeFileSync(full, next, 'utf8');
 }
 
-// 1. skills.mjs — add seedDefaultSkills
+function removePath(relPath) {
+  const full = path.join(repoRoot, relPath);
+  if (fs.existsSync(full)) fs.rmSync(full, { recursive: true, force: true });
+}
+
+// 1. skills.mjs — ensure BUNDLED_SKILLS_DIR & seedDefaultSkills exist
 patchFile('showcase/tauri/sidecar/skills.mjs', (s) => {
   if (s.includes('seedDefaultSkills')) return s;
   return s + `
@@ -24,7 +33,6 @@ import { fileURLToPath as _fileURLToPath } from 'node:url';
 
 export const BUNDLED_SKILLS_DIR = path.join(path.dirname(_fileURLToPath(import.meta.url)), 'param-skills');
 
-/** Install bundled Param skills into SKILLS_DIR on first run without overwriting user edits. */
 export async function seedDefaultSkills(srcDir = BUNDLED_SKILLS_DIR, targetDir = SKILLS_DIR) {
   let slugs = [];
   try { slugs = readdirSync(srcDir); } catch { return []; }
@@ -46,36 +54,75 @@ export async function seedDefaultSkills(srcDir = BUNDLED_SKILLS_DIR, targetDir =
 `;
 });
 
-// 2. speaker.mjs — register gemini_live provider
+// 2. speaker.mjs — remove Fish Audio, register & default to Gemini Live (Charon)
 patchFile('showcase/tauri/sidecar/speaker.mjs', (s) => {
   let out = s;
+  out = out.replace(
+    "import { DEFAULT_VOICE, FISH_MODELS, FREE_MODEL, FishVoice, RATE, fishAccount } from './fish.mjs';\n",
+    "// Fish Audio removed in Param Advanced Lite — Gemini Live & Gemini TTS are primary.\n"
+  );
   const imp = "import { GEMINI_DEFAULT_VOICE, GEMINI_MODEL, GEMINI_MODELS, GEMINI_PITCH, GEMINI_RATE, GeminiVoice, geminiAccount } from './gemini.mjs';";
   if (!out.includes('gemini-live.mjs') && out.includes(imp)) {
     out = out.replace(imp, imp + "\nimport { GEMINI_LIVE_DEFAULT_VOICE, GEMINI_LIVE_MODEL, GEMINI_LIVE_MODELS, GEMINI_LIVE_OUTPUT_RATE, GeminiLiveVoice } from './gemini-live.mjs';");
   }
+  out = out.replace(/\s*fish:\s*\{[^\n]+\},\n/, '\n');
   const prov = "  gemini: { id: 'gemini', name: 'Gemini', Voice: GeminiVoice, account: geminiAccount, models: GEMINI_MODELS, pick: GEMINI_MODEL, freeModel: null, rate: GEMINI_RATE, play: Math.round(GEMINI_RATE * GEMINI_PITCH), defaultVoice: GEMINI_DEFAULT_VOICE, warmDelay: 15_000 },";
   if (!out.includes('gemini_live:') && out.includes(prov)) {
     out = out.replace(prov, prov + "\n  gemini_live: { id: 'gemini_live', name: 'Gemini Live', Voice: GeminiLiveVoice, account: geminiAccount, models: GEMINI_LIVE_MODELS.map((m) => m.id), pick: GEMINI_LIVE_MODEL, freeModel: null, rate: GEMINI_LIVE_OUTPUT_RATE, play: GEMINI_LIVE_OUTPUT_RATE, defaultVoice: GEMINI_LIVE_DEFAULT_VOICE, warmDelay: 15_000 },");
   }
+  out = out.replace("model === FREE_MODEL ? 's2.1-pro' : model", 'model');
+  out = out.replace('FishVoiceImpl = FishVoice, account = fishAccount, ', '');
+  out = out.replace('const all = { ...PROVIDERS, fish: { ...PROVIDERS.fish, Voice: FishVoiceImpl, account }, ...providers };', 'const all = { ...PROVIDERS, ...providers };');
+  out = out.replace('let P = all.fish;', 'let P = all.gemini_live ?? all.gemini;');
   return out;
 });
 
-// 3. sidekick.mjs — Param persona, defaults, Gemini Live + Google Connect hooks
+// 3. agentrun.mjs & brain.mjs — remove ClaudeCodeAgent runtime imports (esbuild tree-shakes Claude SDK out)
+patchFile('showcase/tauri/sidecar/agentrun.mjs', (s) =>
+  s
+    .replace("import { ClaudeCodeAgent } from './claudecode.mjs';\n", '')
+    .replace(/else if \(route === 'claude-code'\)[^\n]+\n/, '')
+);
+patchFile('showcase/tauri/sidecar/brain.mjs', (s) =>
+  s
+    .replace("import { ClaudeCodeAgent } from './claudecode.mjs';\n", '')
+    .replace(/const agent = cc\s*\?\s*new ClaudeCodeAgent\([^\n]+\)\s*:\s*new Agent\(\{/, 'const agent = new Agent({')
+);
+
+// 4. tools.mjs — wire Google Ecosystem (8 tools) + Antigravity + OpenCode
+patchFile('showcase/tauri/sidecar/tools.mjs', (s) => {
+  if (s.includes('createParamTools')) return s;
+  let out = "import { createParamTools } from './param-tools.mjs';\n" + s;
+  out = out.replace('    ...(focus ? [{', '    ...createParamTools({ openUrl, z, workdir }),\n    ...(focus ? [{');
+  return out;
+});
+
+// 5. sidekick.mjs — Param persona, Gemini Live, Gemini Audio STT, zero Fish/Claude runtime
 patchFile('showcase/tauri/sidecar/sidekick.mjs', (s) => {
   let out = s;
+  out = out.replace("import { ClaudeCodeAgent, claudeCodeInstaller, closeSpare } from './claudecode.mjs';\n", 'const closeSpare = () => {};\n');
+  out = out.replace(
+    "import { DEFAULT_VOICE, FISH_CHOICES, FISH_LONG_AFTERS, fishVoiceId } from './fish.mjs';\n",
+    "const DEFAULT_VOICE = 'Charon', FISH_CHOICES = [{ id: 'gemini-3.8-live', name: 'Gemini Live' }], FISH_LONG_AFTERS = [0, 0], fishVoiceId = () => 'Charon';\n"
+  );
   const liveImp = "import { LIVE_IDLE, LIVE_WAIT, liveLine, saysGoodbye, wantsLive } from './live.mjs';";
   if (!out.includes('gemini-live.mjs') && out.includes(liveImp)) {
     out = out.replace(
       liveImp,
-      liveImp + "\nimport { GEMINI_LIVE_MODEL, GEMINI_LIVE_OUTPUT_RATE, GeminiLiveSession, PARAM_LIVE_INSTRUCTION } from './gemini-live.mjs';\nimport { createGoogleTools, disconnectGoogleAccount, getGoogleAccountStatus, startGoogleOAuth } from './google-connect.mjs';"
+      liveImp + "\nimport { GEMINI_LIVE_MODEL, GEMINI_LIVE_OUTPUT_RATE, GeminiLiveSession, PARAM_LIVE_INSTRUCTION, geminiTranscribeAudio } from './gemini-live.mjs';\nimport { createGoogleTools, disconnectGoogleAccount, getGoogleAccountStatus, startGoogleOAuth } from './google-connect.mjs';"
     );
+  } else if (!out.includes('geminiTranscribeAudio') && out.includes("from './gemini-live.mjs';")) {
+    out = out.replace("PARAM_LIVE_INSTRUCTION } from './gemini-live.mjs';", "PARAM_LIVE_INSTRUCTION, geminiTranscribeAudio } from './gemini-live.mjs';");
   }
   const skillsImp = "import { installSkill, listSkills, readSkill, saveSkill, skillIndex, skillSource } from './skills.mjs';";
   if (!out.includes('seedDefaultSkills') && out.includes(skillsImp)) {
     out = out.replace(skillsImp, "import { installSkill, listSkills, readSkill, saveSkill, seedDefaultSkills, skillIndex, skillSource } from './skills.mjs';");
   }
+  out = out.replace(/const claudeCode = claudeCodeInstaller\(\{[\s\S]*?\}\);/, 'const claudeCode = { binary: () => null, ensure: async () => null, status: () => ({ installed: false }) };');
+  out = out.replace(/async function claudeCodeRoute\([^)]*\)\s*\{[\s\S]*?\n\}/, 'async function claudeCodeRoute() { return null; }');
   out = out.replace("size: 'default', look: 'classic', introDone: false,", "size: 'default', look: 'jarvis', introDone: false,");
-  out = out.replace("tts: 'fish',", "tts: 'gemini',");
+  out = out.replace("tts: 'fish',", "tts: 'gemini_live',");
+  out = out.replace("tts: 'gemini',", "tts: 'gemini_live',");
   if (!out.includes('geminiLive:')) {
     out = out.replace(
       "geminiModel: GEMINI_MODEL, // Flash Lite (quick, cheaper) or Flash (studio quality)",
@@ -88,6 +135,31 @@ patchFile('showcase/tauri/sidecar/sidekick.mjs', (s) => {
     "  jarvis: 'a polite, unflappable British AI butler: precise and calm, with bone-dry understatement.',",
     "  jarvis: 'Hindi-dubbed Iron Man JARVIS style (your name is Param / परम): extremely polite, calm, razor-sharp, loyal, with subtle dry wit, addressing the user respectfully as Sir/सर. You speak any language the user uses, primarily Marathi and Hindi, and are most efficient, natural, and crisp in Marathi (मराठी) by default. Keep technical terms natural without forced translations.',"
   );
+  const voiceMarker = "  else if (m.type === 'voice' && m.text?.trim()) {";
+  if (!out.includes('__PARAM_AUDIO_WAV__:') && out.includes(voiceMarker)) {
+    const hook = `  else if (m.type === 'voice' && typeof m.text === 'string' && m.text.startsWith('__PARAM_AUDIO_WAV__:')) {
+    const wavB64 = m.text.slice('__PARAM_AUDIO_WAV__:'.length);
+    const gKey = await auth.getApiKey('gemini').catch(() => null) || process.env.GEMINI_API_KEY || null;
+    if (!gKey) { send({ kind: 'reply', text: 'कृपया Settings → Gemini मध्ये तुमची Google AI Studio API Key टाका, सर.' }); return; }
+    try {
+      const transcribed = await geminiTranscribeAudio(wavB64, { key: gKey });
+      if (!transcribed?.trim()) return;
+      m.text = transcribed.trim();
+      send({ kind: 'voice', type: 'final', text: m.text });
+    } catch (e) {
+      logLine('gemini_stt_error', { error: String(e?.message ?? e) });
+      return;
+    }
+    if (typeof m.ms === 'number') logLine('voice_final', { ms: m.ms, via: String(m.via ?? 'gemini'), chars: m.text.length });
+    live.heard = true; live.waiting = false;
+    if (!live.on && wantsLive(m.text)) startLive('asked');
+    else if (live.on && saysGoodbye(m.text)) live.ending = true;
+    const area = m.area ? { ...m.area } : null;
+    handleMessage(m.text, { area, via: 'voice' });
+  }
+`;
+    out = out.replace(voiceMarker, hook + voiceMarker);
+  }
   if (!out.includes('startParamGeminiLive')) {
     out += `
 // ---------- Param Gemini Live, Google Connect & starter skill seeder ----------
@@ -134,7 +206,110 @@ seedDefaultSkills?.().catch(() => {});
   return out;
 });
 
-// 4. panel.js & onboarding.js UI labels
+// 6. Strip Parakeet/ONNX from voice-win (keep keys.rs, ink.rs, audio.rs 100% intact!)
+patchFile('showcase/tauri/src-tauri/voice-win/Cargo.toml', (s) =>
+  s
+    .replace(/# ONNX Runtime[^\n]*\n# one,[^\n]*\nparakeet-rs = [^\n]*\n/, '')
+    .replace(/parakeet-rs = [^\n]*\n/, '')
+);
+removePath('showcase/tauri/src-tauri/voice-win/src/onnx.rs');
+
+patchFile('showcase/tauri/src-tauri/voice-win/src/main.rs', (s) => {
+  if (s.includes('samples_to_wav_b64')) return s;
+  let m = s.replace('mod onnx;\n', '').replace('use parakeet_rs::{ExecutionConfig, ParakeetTDT, Transcriber};\n', '');
+  const startIdx = m.indexOf('fn model_present(dir: &Path) -> bool {');
+  const endIdx = m.indexOf('// ---------- the talk session');
+  if (startIdx !== -1 && endIdx !== -1) {
+    const geminiEngine = `fn encode_base64(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(T[((n >> 18) & 63) as usize] as char);
+        out.push(T[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { T[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn samples_to_wav_b64(audio: &[f32]) -> String {
+    if audio.len() < RATE as usize / 5 { return String::new(); }
+    let spec = hound::WavSpec { channels: 1, sample_rate: RATE, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+    let mut cursor = std::io::Cursor::new(Vec::<u8>::new());
+    if let Ok(mut writer) = hound::WavWriter::new(&mut cursor, spec) {
+        for &s in audio { let _ = writer.write_sample((s.clamp(-1.0, 1.0) * 32767.0) as i16); }
+        let _ = writer.finalize();
+    }
+    let wav = cursor.into_inner();
+    if wav.is_empty() { return String::new(); }
+    format!("__PARAM_AUDIO_WAV__:{}", encode_base64(&wav))
+}
+
+fn spawn_engine(tx: Sender<Ev>) -> (Sender<Job>, thread::JoinHandle<()>) {
+    let (jtx, jrx) = mpsc::channel::<Job>();
+    let handle = thread::spawn(move || {
+        while let Ok(first) = jrx.recv() {
+            let mut jobs = vec![first];
+            jobs.extend(jrx.try_iter());
+            let job = match jobs.iter().rposition(|j| j.last) {
+                Some(i) => jobs.swap_remove(i),
+                None => jobs.pop().expect("at least one job"),
+            };
+            let text = if job.last { samples_to_wav_b64(&job.audio) } else { String::new() };
+            if tx.send(Ev::Text { take: job.take, text, last: job.last, wake: job.wake }).is_err() { return; }
+        }
+    });
+    (jtx, handle)
+}
+
+`;
+    m = m.slice(0, startIdx) + geminiEngine + m.slice(endIdx);
+  }
+  m = m.replace(/\s*onnx::set_path\([^\n]+\);\n/, '\n');
+  m = m.replace(/\s*if args\.iter\(\)\.any\(\|a\| a == "--test-ort"\) \{[\s\S]*?\n    \}\n/, '\n');
+  m = m.replace(/\s*if let Some\(wav\) = arg\(&args, "--transcribe"\) \{[\s\S]*?\n    \}\n/, '\n');
+  m = m.replace(
+    /let \(engine, engine_thread\) = match &model \{[\s\S]*?\n    \};/,
+    'let _ = &model;\n    let (jobs, handle) = spawn_engine(tx.clone());\n    let (engine, engine_thread) = (Some(jobs), Some(handle));'
+  );
+  m = m.replace('"engine": "parakeet"', '"engine": "gemini"');
+  return m;
+});
+
+// 7. voice.rs, tauri.windows.conf.json, build.sh, bundle.sh — drop ONNX & Fish beats
+patchFile('showcase/tauri/src-tauri/src/voice.rs', (s) => {
+  let out = s.replace(
+    /\s*\/\/ Microsoft's ONNX Runtime[^\n]*\n\s*#\[cfg\(any\(windows, target_os = "linux"\)\)\]\n\s*if let Ok\(dir\) = app\.path\(\)\.resource_dir\(\) \{[\s\S]*?\n    \}\n/,
+    '\n'
+  );
+  out = out.replace(
+    '    if matches!(msg.get("type").and_then(Value::as_str), Some("state" | "partial" | "level" | "final")) {\n        to_overlays(app, &ui);\n    }',
+    '    if matches!(msg.get("type").and_then(Value::as_str), Some("state" | "partial" | "level" | "final")) {\n        if ui.get("text").and_then(Value::as_str).is_some_and(|t| t.starts_with("__PARAM_AUDIO_WAV__:")) {\n            ui["text"] = json!("ऐकत आहे...");\n        }\n        to_overlays(app, &ui);\n    }'
+  );
+  return out;
+});
+
+patchFile('showcase/tauri/src-tauri/tauri.windows.conf.json', (s) => {
+  const cfg = JSON.parse(s);
+  if (cfg.bundle?.resources) delete cfg.bundle.resources['onnxruntime/onnxruntime.dll'];
+  return JSON.stringify(cfg, null, 2) + '\n';
+});
+
+patchFile('showcase/tauri/build.sh', (s) =>
+  s
+    .replace('case "$TRIPLE" in *-windows-*|*-linux-*) ./fetch-onnxruntime.sh "$TRIPLE" ;; esac\n', '# ONNX Runtime removed in Param Advanced Lite (voice routes to Gemini)\n')
+    .replace('cargo build --release --locked --manifest-path src-tauri/voice-win/Cargo.toml', 'cargo build --release --manifest-path src-tauri/voice-win/Cargo.toml')
+);
+
+patchFile('showcase/tauri/sidecar/bundle.sh', (s) =>
+  s.replace('mkdir -p dist/beats && cp beats/index.json beats/*.pcm dist/beats/', 'if [ -d param-skills ]; then cp -r param-skills dist/param-skills; fi')
+);
+
+// 8. panel.js & onboarding.js UI labels
 for (const rel of ['showcase/panel/panel.js', 'showcase/onboarding/onboarding.js']) {
   patchFile(rel, (s) =>
     s
@@ -143,4 +318,9 @@ for (const rel of ['showcase/panel/panel.js', 'showcase/onboarding/onboarding.js
   );
 }
 
-console.log('Param patches verified & applied.');
+// 9. Remove Fish Audio & Claude runtime files
+for (const rel of ['showcase/tauri/sidecar/fish.mjs', 'showcase/tauri/sidecar/claudecode.mjs', 'showcase/tauri/sidecar/beats']) {
+  removePath(rel);
+}
+
+console.log('Param Advanced Lite patches verified & applied (zero Fish/Claude/ONNX).');

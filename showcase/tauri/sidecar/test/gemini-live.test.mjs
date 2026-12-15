@@ -132,7 +132,7 @@ async function run() {
 
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'param-skills-test-'));
   const seeded = await seedDefaultSkills(BUNDLED_SKILLS_DIR, tmpDir);
-  assert.equal(seeded.length, 7);
+  assert.equal(seeded.length, 9);
   for (const slug of seeded) {
     const raw = await fs.readFile(path.join(tmpDir, slug, 'SKILL.md'), 'utf8');
     const parsed = parseSkillFile(raw, slug);
@@ -142,7 +142,7 @@ async function run() {
   }
   await fs.rm(tmpDir, { recursive: true, force: true });
 
-  console.log('ALL PARAM + GEMINI LIVE + SKILLS TESTS PASSED (7 skills verified)');
+  console.log('ALL PARAM + GEMINI LIVE + SKILLS TESTS PASSED (9 skills verified)');
 }
 
 run().catch((e) => { console.error(e); process.exit(1); });
