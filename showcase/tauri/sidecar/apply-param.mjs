@@ -114,12 +114,15 @@ patchFile('showcase/tauri/sidecar/sidekick.mjs', (s) => {
   } else if (!out.includes('geminiTranscribeAudio') && out.includes("from './gemini-live.mjs';")) {
     out = out.replace("PARAM_LIVE_INSTRUCTION } from './gemini-live.mjs';", "PARAM_LIVE_INSTRUCTION, geminiTranscribeAudio } from './gemini-live.mjs';");
   }
-  const skillsImp = "import { installSkill, listSkills, readSkill, saveSkill, skillIndex, skillSource } from './skills.mjs';";
-  if (!out.includes('seedDefaultSkills') && out.includes(skillsImp)) {
-    out = out.replace(skillsImp, "import { installSkill, listSkills, readSkill, saveSkill, seedDefaultSkills, skillIndex, skillSource } from './skills.mjs';");
+  if (!out.includes('seedDefaultSkills')) {
+    out = out.replace(
+      /import \{([^}]+)\} from '\.\/skills\.mjs';/,
+      (m, inner) => `import {${inner.trim()}, seedDefaultSkills } from './skills.mjs';`
+    );
   }
   out = out.replace(/const claudeCode = claudeCodeInstaller\(\{[\s\S]*?\}\);/, 'const claudeCode = { binary: () => null, ensure: async () => null, status: () => ({ installed: false }) };');
   out = out.replace(/async function claudeCodeRoute\([^)]*\)\s*\{[\s\S]*?\n\}/, 'async function claudeCodeRoute() { return null; }');
+  out = out.replace(/  if \(cc\) \{\n    const sid = session\?\.id;\n    agent = new ClaudeCodeAgent\(\{[\s\S]*?    return;\n  \}\n/, '');
   out = out.replace("size: 'default', look: 'classic', introDone: false,", "size: 'default', look: 'jarvis', introDone: false,");
   out = out.replace("tts: 'fish',", "tts: 'gemini_live',");
   out = out.replace("tts: 'gemini',", "tts: 'gemini_live',");
@@ -139,23 +142,24 @@ patchFile('showcase/tauri/sidecar/sidekick.mjs', (s) => {
   if (!out.includes('__PARAM_AUDIO_WAV__:') && out.includes(voiceMarker)) {
     const hook = `  else if (m.type === 'voice' && typeof m.text === 'string' && m.text.startsWith('__PARAM_AUDIO_WAV__:')) {
     const wavB64 = m.text.slice('__PARAM_AUDIO_WAV__:'.length);
-    const gKey = await auth.getApiKey('gemini').catch(() => null) || process.env.GEMINI_API_KEY || null;
-    if (!gKey) { send({ kind: 'reply', text: 'कृपया Settings → Gemini मध्ये तुमची Google AI Studio API Key टाका, सर.' }); return; }
-    try {
-      const transcribed = await geminiTranscribeAudio(wavB64, { key: gKey });
-      if (!transcribed?.trim()) return;
-      m.text = transcribed.trim();
-      send({ kind: 'voice', type: 'final', text: m.text });
-    } catch (e) {
-      logLine('gemini_stt_error', { error: String(e?.message ?? e) });
-      return;
-    }
-    if (typeof m.ms === 'number') logLine('voice_final', { ms: m.ms, via: String(m.via ?? 'gemini'), chars: m.text.length });
-    live.heard = true; live.waiting = false;
-    if (!live.on && wantsLive(m.text)) startLive('asked');
-    else if (live.on && saysGoodbye(m.text)) live.ending = true;
-    const area = m.area ? { ...m.area } : null;
-    handleMessage(m.text, { area, via: 'voice' });
+    (async () => {
+      const gKey = await brainGeminiKey() || (await voiceKey('gemini').catch(() => [null]))[0] || process.env.GEMINI_API_KEY || null;
+      if (!gKey) { say('कृपया Settings → Gemini मध्ये तुमची Google AI Studio API Key टाका, सर.', 'thinking'); return; }
+      let transcribed = '';
+      try {
+        transcribed = await geminiTranscribeAudio(wavB64, { key: gKey });
+      } catch (e) {
+        logLine('gemini_stt_error', { error: String(e?.message ?? e) });
+        return;
+      }
+      const spoken = transcribed?.trim();
+      if (!spoken) return;
+      if (typeof m.ms === 'number') logLine('voice_final', { ms: m.ms, via: String(m.via ?? 'gemini'), chars: spoken.length });
+      live.heard = true; live.waiting = false;
+      if (!live.on && wantsLive(spoken)) startLive('asked');
+      else if (live.on && saysGoodbye(spoken)) live.ending = true;
+      onSpoken(spoken, m.area);
+    })();
   }
 `;
     out = out.replace(voiceMarker, hook + voiceMarker);
