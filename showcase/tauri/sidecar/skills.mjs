@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { redactKeys } from './diagnostics.mjs';
 import { BLOCK, checkFetch, checkSkill } from './safety.mjs';
 import { roamiesRoot } from './store.mjs';
@@ -13,7 +14,7 @@ export const SKILLS_DIR = path.join(roamiesRoot(), 'Skills');
 export const MAX_SKILLS = 60, MAX_STEPS = 6000, MAX_DESC = 200;
 
 /** A name → its folder name: lower case, a-z 0-9 and dashes, at most 48 characters; '' when nothing is left. */
-export const slugOf = (name) => String(name ?? '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/, '');
+export const slugOf = (name) => String(name ?? '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/, '');
 
 const oneLine = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 /** SKILL.md text → { name, description, steps }; the name falls back to the folder's. */
@@ -194,8 +195,6 @@ export async function fetchSkills(input, { pick = null, get = httpGet } = {}) {
   const skills = [];
   for (const d of chosen) {
     const pre = d ? `${d}/` : '';
-    // Its own files: under its folder, but not inside another skill's folder nested in it.
-    // A skill at the repo's top brings only the folders skills use (and files beside it), not the whole repo.
     const own = blobs.filter((e) => e.path.startsWith(pre) && e.path !== `${pre}SKILL.md` && !dirs.some((o) => o !== d && o.startsWith(pre) && e.path.startsWith(`${o}/`))
       && (d || !e.path.includes('/') || /^(scripts|references|assets|templates|examples)\//.test(e.path)));
     const sk = { ...skillFrom(await get(rawUrl(src, `${pre}SKILL.md`)), nameOf(d)), files: [], skipped: 0, from: `${from}${d ? `/${d}` : ''}` };
@@ -262,4 +261,27 @@ export function readSkillFile(slug, rel) {
   const root = path.join(SKILLS_DIR, slugOf(slug)), to = path.resolve(root, String(rel ?? ''));
   if (!to.startsWith(root + path.sep)) return null;
   try { return readFileSync(to, 'utf8'); } catch { return null; }
+}
+
+// ---------- Bundled Param starter skills ----------
+export const BUNDLED_SKILLS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'param-skills');
+
+/** Install bundled Param skills into SKILLS_DIR on first run without overwriting user edits. */
+export async function seedDefaultSkills(srcDir = BUNDLED_SKILLS_DIR, targetDir = SKILLS_DIR) {
+  let slugs = [];
+  try { slugs = readdirSync(srcDir); } catch { return []; }
+  const installed = [];
+  for (const slug of slugs) {
+    if (slug.startsWith('.')) continue;
+    const srcFile = path.join(srcDir, slug, 'SKILL.md');
+    const dstFile = path.join(targetDir, slug, 'SKILL.md');
+    if (!existsSync(srcFile) || existsSync(dstFile)) continue;
+    try {
+      const content = readFileSync(srcFile, 'utf8');
+      await fs.mkdir(path.dirname(dstFile), { recursive: true, mode: 0o700 });
+      await fs.writeFile(dstFile, content, { mode: 0o600 });
+      installed.push(slug);
+    } catch {}
+  }
+  return installed;
 }
