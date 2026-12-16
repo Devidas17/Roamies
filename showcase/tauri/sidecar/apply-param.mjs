@@ -123,7 +123,7 @@ patchFile('showcase/tauri/sidecar/sidekick.mjs', (s) => {
   out = out.replace("import { ClaudeCodeAgent, claudeCodeInstaller, closeSpare } from './claudecode.mjs';\n", 'const closeSpare = () => {};\n');
   out = out.replace(
     "import { DEFAULT_VOICE, FISH_CHOICES, FISH_LONG_AFTERS, fishVoiceId } from './fish.mjs';\n",
-    "const DEFAULT_VOICE = 'Charon', FISH_CHOICES = [{ id: 'gemini-3.8-live', name: 'Gemini Live' }], FISH_LONG_AFTERS = [0, 0], fishVoiceId = () => 'Charon';\n"
+    "const DEFAULT_VOICE = 'Charon', FISH_CHOICES = [{ id: 'gemini-4-live', name: 'Gemini Live' }], FISH_LONG_AFTERS = [0, 0], fishVoiceId = () => 'Charon';\n"
   );
   const liveImp = "import { LIVE_IDLE, LIVE_WAIT, liveLine, saysGoodbye, wantsLive } from './live.mjs';";
   if (!out.includes('gemini-live.mjs') && out.includes(liveImp)) {
@@ -221,13 +221,20 @@ patchFile('showcase/tauri/sidecar/sidekick.mjs', (s) => {
     const hook = `  else if (m.type === 'voice' && typeof m.text === 'string' && m.text.startsWith('__PARAM_AUDIO_WAV__:')) {
     const wavB64 = m.text.slice('__PARAM_AUDIO_WAV__:'.length);
     (async () => {
-      const gKey = await brainGeminiKey() || (await voiceKey('gemini').catch(() => [null]))[0] || process.env.GEMINI_API_KEY || null;
-      if (!gKey) { say('कृपया Settings → Gemini मध्ये तुमची Google AI Studio API Key टाका, सर.', 'thinking'); return; }
+      const gKey = await brainGeminiKey()
+        || (await voiceKey('gemini').catch(() => [null]))[0]
+        || (await voiceKey('gemini_live').catch(() => [null]))[0]
+        || process.env.GEMINI_API_KEY || null;
+      if (!gKey) { say('Voice input साठी Settings → Model किंवा Speaking मध्ये Gemini API Key टाका.', 'concerned'); return; }
       let transcribed = '';
       try {
         transcribed = await geminiTranscribeAudio(wavB64, { key: gKey });
       } catch (e) {
-        logLine('gemini_stt_error', { error: String(e?.message ?? e) });
+        const msg = String(e?.message ?? e);
+        logLine('gemini_stt_error', { error: msg });
+        say(/quota|429|rate|limit/i.test(msg)
+          ? 'Gemini STT फ्री टियरची limit संपली आहे — थोड्या वेळाने प्रयत्न करा किंवा दुसरी Gemini key वापरा.'
+          : 'Voice transcription error: ' + msg.slice(0, 110), 'concerned');
         return;
       }
       const spoken = transcribed?.trim();
@@ -359,6 +366,23 @@ fn spawn_engine(tx: Sender<Ev>) -> (Sender<Job>, thread::JoinHandle<()>) {
     'let _ = &model;\n    let (jobs, handle) = spawn_engine(tx.clone());\n    let (engine, engine_thread) = (Some(jobs), Some(handle));'
   );
   m = m.replace('"engine": "parakeet"', '"engine": "gemini"');
+  // Fix Hands-Free STT & soft-mic capture without offline Parakeet partial transcripts:
+  // 1) Lower SPEECH_LEVEL so normal laptop mics reliably set self.spoke = true
+  m = m.replace('const SPEECH_LEVEL: f64 = 0.15;', 'const SPEECH_LEVEL: f64 = 0.08;');
+  // 2) In HandsFree, end on pause after self.spoke (not only !self.best.is_empty()) so recordings aren't cancelled after 8s
+  m = m.replace(
+    'if !self.best.is_empty() && quiet > PAUSE_ENDS {',
+    'if (self.spoke || !self.best.is_empty()) && quiet > PAUSE_ENDS {'
+  );
+  m = m.replace(
+    '} else if self.best.is_empty() && !self.reading && now - self.listen_at > self.nothing_wait && now - self.voice_at > PAUSE_ENDS {',
+    '} else if !self.spoke && self.best.is_empty() && !self.reading && now - self.listen_at > self.nothing_wait && now - self.voice_at > PAUSE_ENDS {'
+  );
+  // 3) In close_take, allow any captured audio >= 0.35s even if self.spoke stayed false on a quiet mic
+  m = m.replace(
+    'Some(engine) if self.spoke && engine.send(Job { take: self.take, audio, last: true, wake: false }).is_ok() => self.final_until = Some(now + FINAL_TIMEOUT),',
+    'Some(engine) if (self.spoke || audio.len() >= RATE as usize / 3) && engine.send(Job { take: self.take, audio, last: true, wake: false }).is_ok() => self.final_until = Some(now + FINAL_TIMEOUT),'
+  );
   return m;
 });
 
@@ -371,6 +395,10 @@ patchFile('showcase/tauri/src-tauri/src/voice.rs', (s) => {
   out = out.replace(
     '    if matches!(msg.get("type").and_then(Value::as_str), Some("state" | "partial" | "level" | "final")) {\n        to_overlays(app, &ui);\n    }',
     '    if matches!(msg.get("type").and_then(Value::as_str), Some("state" | "partial" | "level" | "final")) {\n        if ui.get("text").and_then(Value::as_str).is_some_and(|t| t.starts_with("__PARAM_AUDIO_WAV__:")) {\n            ui["text"] = json!("ऐकत आहे...");\n        }\n        to_overlays(app, &ui);\n    }'
+  );
+  out = out.replace(
+    '        to_onboarding(app, &ui);',
+    '        if ui.get("text").and_then(Value::as_str).is_some_and(|t| t.starts_with("__PARAM_AUDIO_WAV__:")) { ui["text"] = json!("Voice captured ✓"); }\n        to_onboarding(app, &ui);'
   );
   out = out.replace('already used by the other Roamies shortcut', 'already used by the other Param shortcut');
   return out;

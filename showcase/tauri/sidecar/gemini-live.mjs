@@ -11,8 +11,8 @@ export const GEMINI_LIVE_WS_BASE =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
 
 export const GEMINI_LIVE_MODELS = [
+  { id: 'gemini-4-live', name: 'Gemini 4 Live (Latest)' },
   { id: 'gemini-3.8-live', name: 'Gemini 3.8 Live (Fast)' },
-  { id: 'gemini-3.8-live-extended-thinking', name: 'Gemini 3.8 Live (Extended Thinking)' },
   { id: 'gemini-2.5-flash-native-audio-preview-12-2025', name: 'Gemini 2.5 Flash Native Audio' },
 ];
 
@@ -34,6 +34,8 @@ export function buildLiveSetup({
   tools = [{ googleSearch: {} }],
   responseModalities = ['AUDIO'],
   sessionResumptionHandle = null,
+  includeTranscription = true,
+  includeCompression = true,
 } = {}) {
   const modelName = model.startsWith('models/') ? model : `models/${model}`;
   const setup = {
@@ -50,9 +52,8 @@ export function buildLiveSetup({
           }
         : {}),
     },
-    inputAudioTranscription: {},
-    outputAudioTranscription: {},
-    contextWindowCompression: { slidingWindow: {} },
+    ...(includeTranscription ? { inputAudioTranscription: {}, outputAudioTranscription: {} } : {}),
+    ...(includeCompression ? { contextWindowCompression: { slidingWindow: {} } } : {}),
   };
   if (systemInstruction) {
     setup.systemInstruction = { parts: [{ text: String(systemInstruction) }] };
@@ -77,6 +78,8 @@ export class GeminiLiveSession {
     systemInstruction = PARAM_LIVE_INSTRUCTION,
     tools = [{ googleSearch: {} }],
     responseModalities = ['AUDIO'],
+    includeTranscription = true,
+    includeCompression = true,
     WebSocketImpl = globalThis.WebSocket,
     onAudio = () => {},
     onText = () => {},
@@ -94,7 +97,7 @@ export class GeminiLiveSession {
     if (!key) throw new Error('Gemini Live requires a Google AI Studio API key.');
     if (!WebSocketImpl) throw new Error('WebSocket is unavailable in this Node runtime (requires Node 22+ or WebSocketImpl).');
     Object.assign(this, {
-      key, model, voice, systemInstruction, tools, responseModalities, WebSocketImpl,
+      key, model, voice, systemInstruction, tools, responseModalities, includeTranscription, includeCompression, WebSocketImpl,
       onAudio, onText, onInputTranscript, onOutputTranscript, onTurnComplete, onInterrupted,
       onToolCall, onToolCallCancel, onGoAway, onError, onClose, setupTimeoutMs,
     });
@@ -130,6 +133,8 @@ export class GeminiLiveSession {
           tools: this.tools,
           responseModalities: this.responseModalities,
           sessionResumptionHandle: this.resumptionHandle,
+          includeTranscription: this.includeTranscription,
+          includeCompression: this.includeCompression,
         }));
       };
 
@@ -160,7 +165,7 @@ export class GeminiLiveSession {
         if (!settled) {
           settled = true;
           clearTimeout(timer);
-          reject(new Error(`Gemini Live closed before setup (${ev?.code ?? 'unknown'})`));
+          reject(new Error(`Gemini Live closed before setup (${ev?.code ?? 'unknown'}${ev?.reason ? ': ' + ev.reason : ''})`));
         }
         if (!this.closed) {
           this.closed = true;
@@ -343,6 +348,7 @@ export class GeminiLiveVoice {
     Object.assign(this, { key, voice, model, WebSocketImpl, onAudio, onEnd, onError });
     this.queue = [];
     this.ended = false;
+    this.sent = false;
     this.done = false;
     this.heard = false;
     this.session = null;
@@ -358,6 +364,8 @@ export class GeminiLiveVoice {
         systemInstruction: 'Read the user message verbatim in a calm, polite Hindi-JARVIS / Marathi-fluent voice. Do not add extra words.',
         tools: [],
         responseModalities: ['AUDIO'],
+        includeTranscription: false,
+        includeCompression: false,
         onAudio: (pcm) => {
           if (this.done) return;
           this.heard = true;
@@ -367,14 +375,19 @@ export class GeminiLiveVoice {
           if (this.done) return;
           if (this.ended) { this.close(); this.onEnd?.(); }
         },
+        onClose: ({ code, reason } = {}) => {
+          if (this.done) return;
+          if (this.heard) { this.close(); this.onEnd?.(); }
+          else this._fail(new Error(`Gemini Live closed (${code ?? 'unknown'}${reason ? ': ' + reason : ''})`));
+        },
         onError: (err) => this._fail(err),
       });
       this.session.connect()
         .then(() => {
           if (this.done) return;
           const full = this.queue.splice(0).join(' ').trim();
-          if (full) this.session.sendClientTurn(full, true);
-          else if (this.ended) { this.close(); this.onEnd?.(); }
+          if (full) { this.sent = true; this.session.sendClientTurn(full, true); }
+          else if (this.ended && !this.sent) { this.close(); this.onEnd?.(); }
         })
         .catch((err) => this._fail(err));
     } catch (err) {
@@ -387,14 +400,14 @@ export class GeminiLiveVoice {
     if (this.done) return;
     const s = String(text ?? '').trim();
     if (!s) return;
-    if (this.session?.ready) this.session.sendClientTurn(s, true);
+    if (this.session?.ready) { this.sent = true; this.session.sendClientTurn(s, true); }
     else this.queue.push(s);
   }
 
   end() {
     if (this.done) return;
     this.ended = true;
-    if (this.session?.ready && !this.queue.length && !this.heard) {
+    if (this.session?.ready && !this.queue.length && !this.sent) {
       this.close();
       this.onEnd?.();
     }
@@ -420,30 +433,50 @@ export class GeminiLiveVoice {
  * Transcribe a 16 kHz mono WAV audio clip (base64) using Gemini 2.5 Flash multimodal API.
  * Replaces the 670 MB offline Parakeet/ONNX model with native Marathi, Hindi & English accuracy.
  */
+export const GEMINI_STT_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-2.5-flash-lite',
+  'gemini-3.8-flash',
+];
+
 export async function geminiTranscribeAudio(wavBase64, {
   key,
-  model = 'gemini-3.5-flash-lite',
+  model = GEMINI_STT_MODELS[0],
   fetchImpl = fetch,
 } = {}) {
   if (!key) throw new Error('Gemini API key is required for speech transcription.');
   if (!wavBase64) return '';
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
-  const res = await fetchImpl(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{
-        role: 'user',
-        parts: [
-          { text: 'Transcribe this spoken audio verbatim in the exact language spoken (Marathi, Hindi, Hinglish, or English). Output ONLY the transcribed words with no extra commentary.' },
-          { inlineData: { mimeType: 'audio/wav', data: wavBase64 } },
-        ],
-      }],
-      generationConfig: { temperature: 0 },
-    }),
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json?.error?.message ?? `Gemini transcription failed (${res.status})`);
-  const parts = json?.candidates?.[0]?.content?.parts ?? [];
-  return parts.map((p) => p.text ?? '').join('').trim();
+  const models = [model, ...GEMINI_STT_MODELS.filter((m) => m !== model)];
+  let lastErr = null;
+  for (const m of models) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(key)}`;
+    try {
+      const res = await fetchImpl(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify({
+          contents: [{
+            role: 'user',
+            parts: [
+              { text: 'Transcribe this spoken audio verbatim in the exact language spoken (Marathi, Hindi, Hinglish, or English). Output ONLY the transcribed words with no extra commentary.' },
+              { inlineData: { mimeType: 'audio/wav', data: wavBase64 } },
+            ],
+          }],
+          generationConfig: { temperature: 0 },
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        lastErr = new Error(json?.error?.message ?? `Gemini STT failed on ${m} (${res.status})`);
+        if (res.status === 400 || res.status === 401 || res.status === 403) throw lastErr;
+        continue;
+      }
+      const parts = json?.candidates?.[0]?.content?.parts ?? [];
+      return parts.map((p) => p.text ?? '').join('').trim();
+    } catch (e) {
+      lastErr = e;
+      if (/API key|API_KEY_INVALID|permission/i.test(String(e?.message ?? ''))) throw e;
+    }
+  }
+  throw lastErr ?? new Error('Gemini speech transcription failed.');
 }
