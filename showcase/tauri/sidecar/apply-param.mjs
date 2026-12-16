@@ -308,6 +308,7 @@ patchFile('showcase/tauri/src-tauri/tauri.windows.conf.json', (s) => {
 patchFile('showcase/tauri/build.sh', (s) =>
   s
     .replace('case "$TRIPLE" in *-windows-*|*-linux-*) ./fetch-onnxruntime.sh "$TRIPLE" ;; esac\n', '# ONNX Runtime removed in Param Advanced Lite (voice routes to Gemini)\n')
+    .replace('cargo build --release --locked --manifest-path "src-tauri/$h-win/Cargo.toml"', 'cargo build --release --manifest-path "src-tauri/$h-win/Cargo.toml"')
     .replace('cargo build --release --locked --manifest-path src-tauri/voice-win/Cargo.toml', 'cargo build --release --manifest-path src-tauri/voice-win/Cargo.toml')
 );
 
