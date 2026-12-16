@@ -25,6 +25,13 @@ function removePath(relPath) {
   if (fs.existsSync(full)) fs.rmSync(full, { recursive: true, force: true });
 }
 
+// 0. platform.mjs — never require 670 MB offline Parakeet voice model (voice routes to Gemini Audio)
+patchFile('showcase/tauri/sidecar/platform.mjs', (s) =>
+  s
+    .replace("export const needsVoiceModel = (platform) => platform === 'win32' || platform === 'linux';", 'export const needsVoiceModel = () => false;')
+    .replace("export const hasWakeWord = (platform) => platform === 'darwin' || needsVoiceModel(platform);", "export const hasWakeWord = (platform) => platform === 'darwin' || platform === 'win32' || platform === 'linux';")
+);
+
 // 1. skills.mjs — ensure BUNDLED_SKILLS_DIR & seedDefaultSkills exist
 patchFile('showcase/tauri/sidecar/skills.mjs', (s) => {
   if (s.includes('seedDefaultSkills')) return s;
@@ -128,6 +135,26 @@ patchFile('showcase/tauri/sidecar/sidekick.mjs', (s) => {
   out = out.replace("size: 'default', look: 'classic', introDone: false,", "size: 'default', look: 'jarvis', introDone: false,");
   out = out.replace("tts: 'fish',", "tts: 'gemini_live',");
   out = out.replace("tts: 'gemini',", "tts: 'gemini_live',");
+  out = out.replace(
+    "const TTS = {\n  fish: { id: 'fish', name: 'Fish Audio', secret: 'fish-audio', site: 'fish.audio' },\n  gemini: { id: 'gemini', name: 'Gemini', secret: 'gemini-tts', site: 'aistudio.google.com' },",
+    "const TTS = {\n  gemini_live: { id: 'gemini_live', name: 'Gemini Live', secret: 'gemini-tts', site: 'aistudio.google.com' },\n  gemini: { id: 'gemini', name: 'Gemini', secret: 'gemini-tts', site: 'aistudio.google.com' },"
+  );
+  out = out.replace("const tts = () => TTS[config.tts] ?? TTS.fish;", "const tts = () => TTS[config.tts] ?? TTS.gemini_live;");
+  out = out.replace("const ttsKeys = { fish: false, gemini: false };", "const ttsKeys = { gemini_live: false, gemini: false };");
+  out = out.replace("const shared = id === 'gemini' ? await brainGeminiKey() : null;", "const shared = (id === 'gemini' || id === 'gemini_live') ? await brainGeminiKey() : null;");
+  out = out.replace(
+    "  if (ttsKeys.gemini === 'own') return;\n  if (tts().id === 'gemini') await useTts('gemini');\n  else ttsKeys.gemini = (await voiceKey('gemini').catch(() => [null, false]))[1];",
+    "  if (ttsKeys.gemini === 'own' || ttsKeys.gemini_live === 'own') return;\n  if (tts().id === 'gemini' || tts().id === 'gemini_live') await useTts(tts().id);\n  else { const k = (await voiceKey('gemini').catch(() => [null, false]))[1]; ttsKeys.gemini = k; ttsKeys.gemini_live = k; }"
+  );
+  out = out.replace(
+    "  else if (id === 'gemini') { speech.setVoice(geminiVoice()); speech.setModel(config.geminiModel); }\n  else { speech.setVoice(lookVoice()); speech.setModel(config.fishModel); speech.setLong(fishLong()); }",
+    "  else if (id === 'gemini_live') { speech.setVoice(geminiVoice()); speech.setModel(config.geminiLiveModel ?? GEMINI_LIVE_MODEL); }\n  else { speech.setVoice(geminiVoice()); speech.setModel(config.geminiModel); }"
+  );
+  out = out.replace("if (tts().id === 'gemini') speech.setVoice(geminiVoice());", "if (tts().id === 'gemini' || tts().id === 'gemini_live') speech.setVoice(geminiVoice());");
+  out = out.replace("fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'),", "gemini_liveKey: hasVoiceKey('gemini_live') || hasVoiceKey('gemini'), geminiKey: hasVoiceKey('gemini') || hasVoiceKey('gemini_live'),");
+  out = out.replace("fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'),", "gemini_liveKey: hasVoiceKey('gemini_live') || hasVoiceKey('gemini'), geminiKey: hasVoiceKey('gemini') || hasVoiceKey('gemini_live'),");
+  out = out.replace("geminiShared: ttsKeys.gemini === 'shared',", "geminiShared: ttsKeys.gemini === 'shared' || ttsKeys.gemini_live === 'shared',");
+  out = out.replace("geminiShared: ttsKeys.gemini === 'shared',", "geminiShared: ttsKeys.gemini === 'shared' || ttsKeys.gemini_live === 'shared',");
   if (!out.includes('geminiLive:')) {
     out = out.replace(
       "geminiModel: GEMINI_MODEL, // Flash Lite (quick, cheaper) or Flash (studio quality)",
@@ -316,14 +343,42 @@ patchFile('showcase/tauri/sidecar/bundle.sh', (s) =>
   s.replace('mkdir -p dist/beats && cp beats/index.json beats/*.pcm dist/beats/', 'if [ -d param-skills ]; then cp -r param-skills dist/param-skills; fi')
 );
 
-// 8. panel.js & onboarding.js UI labels
-for (const rel of ['showcase/panel/panel.js', 'showcase/onboarding/onboarding.js']) {
-  patchFile(rel, (s) =>
-    s
-      .replace("['jarvis', 'JARVIS']", "['jarvis', 'Param']")
-      .replace("jarvis: 'At your service.'", "jarvis: 'नमस्कार सर, परम तुमच्या सेवेत हजर आहे.'")
-  );
-}
+// 8. panel.js & onboarding.js — full Gemini Live UI wiring (zero Fish Audio UI)
+patchFile('showcase/panel/panel.js', (s) =>
+  s
+    .replace("['jarvis', 'JARVIS']", "['jarvis', 'Param']")
+    .replace("jarvis: 'At your service.'", "jarvis: 'नमस्कार सर, परम तुमच्या सेवेत हजर आहे.'")
+    .replace("const TTS_NAMES = { fish: 'Fish Audio', gemini: 'Gemini', voicestudio: 'VoiceStudio' };", "const TTS_NAMES = { gemini_live: 'Gemini Live', gemini: 'Gemini TTS', voicestudio: 'VoiceStudio' };")
+    .replace("const tts = TTS_NAMES[state.tts] ? state.tts : 'fish', T = TTS_NAMES[tts], local = tts === 'voicestudio', hasKey = local || !!state[`${tts}Key`];", "const tts = TTS_NAMES[state.tts] ? state.tts : 'gemini_live', T = TTS_NAMES[tts], local = tts === 'voicestudio', hasKey = local || !!state[`${tts}Key`] || (tts === 'gemini_live' && !!state.geminiKey);")
+    .replace("const shared = tts === 'gemini' && hasKey && !!state.geminiShared;", "const shared = (tts === 'gemini' || tts === 'gemini_live') && hasKey && !!state.geminiShared;")
+    .replace("if (x !== 'voicestudio' && !state[`${x}Key`])", "if (x !== 'voicestudio' && !state[`${x}Key`] && !(x === 'gemini_live' && state.geminiKey))")
+    .replace(
+      `{ fish: 'A voice for each look, acted out with feeling. Billed to your Fish Audio account.', gemini: "Google's voices: pick one of 30. Billed to your Google AI Studio account.", voicestudio: 'The free VoiceStudio app on this computer, in the engine and voices you set up there. Nothing leaves your computer.' }`,
+      `{ gemini_live: 'Real-time Gemini Live voice (Charon) with Marathi, Hindi & English fluency. Uses your Google AI Studio key.', gemini: "Google's 30 TTS voices via Google AI Studio.", voicestudio: 'The free VoiceStudio app on this computer.' }`
+    )
+    .replace(
+      "{ fish: 'Character voices billed by Fish Audio.', gemini: '30 voices billed by Google AI Studio.', voicestudio: 'Free voices on this computer.' }[tts]",
+      "{ gemini_live: 'Real-time Marathi/Hindi/English voice via Google AI Studio.', gemini: '30 voices billed by Google AI Studio.', voicestudio: 'Free voices on this computer.' }[tts]"
+    )
+    .replace("tts === 'gemini' && hasKey && state.geminiVoices?.length ?", "(tts === 'gemini' || tts === 'gemini_live') && hasKey && state.geminiVoices?.length ?")
+    .replace("keyForm(tts, T, (key) => send({ type: `panel_${tts}key`, key }))", "keyForm(tts, T, (key) => send({ type: tts === 'gemini_live' ? 'panel_geminikey' : `panel_${tts}key`, key }))")
+    .replace("armed('Remove', 'Confirm', `${tts}key-remove`, `${tts}key_remove`, `Remove the ${T} key`)", "armed('Remove', 'Confirm', `${tts}key-remove`, tts === 'gemini_live' ? 'geminikey_remove' : `${tts}key_remove`, `Remove the ${T} key`)")
+);
+
+patchFile('showcase/onboarding/onboarding.js', (s) =>
+  s
+    .replace("['jarvis', 'JARVIS']", "['jarvis', 'Param']")
+    .replace("jarvis: 'At your service.'", "jarvis: 'नमस्कार सर, परम तुमच्या सेवेत हजर आहे.'")
+    .replace(
+      "    fish: { name: 'Fish Audio', link: FISH_URL, get: 'Get a free key (affiliate link)', note: 'Spoken replies are billed to your own Fish Audio account.', send: 'ob_fishkey' },",
+      "    gemini_live: { name: 'Gemini Live', link: 'https://aistudio.google.com/apikey', get: 'Get a free key', note: 'Live Marathi/Hindi/English voice via Google AI Studio (free tier available).', send: 'ob_geminikey' },"
+    )
+    .replace("tts: () => replies.prov ?? (TTS[state?.tts] ? state.tts : 'fish'),", "tts: () => replies.prov ?? (TTS[state?.tts] ? state.tts : 'gemini_live'),")
+    .replace("hasKey: (p = replies.tts()) => (TTS[p]?.local ? state?.tts === p && !!state?.studio?.ok : !!state?.[`${p}Key`]),", "hasKey: (p = replies.tts()) => (TTS[p]?.local ? state?.tts === p && !!state?.studio?.ok : !!state?.[`${p}Key`] || (p === 'gemini_live' && !!state?.geminiKey)),")
+    .replace("on: () => state?.replies === 'voice' && replies.hasKey() && (state?.tts ?? 'fish') === replies.tts(),", "on: () => state?.replies === 'voice' && replies.hasKey() && (state?.tts ?? 'gemini_live') === replies.tts(),")
+    .replace("showRow($('gvoice-row'), mode === 'voice' && t !== TTS.fish && saved);", "showRow($('gvoice-row'), mode === 'voice' && saved);")
+    .replace("replies.tts() === 'gemini' && state?.geminiShared", "(replies.tts() === 'gemini' || replies.tts() === 'gemini_live') && state?.geminiShared")
+);
 
 // 9. Remove Fish Audio & Claude runtime files
 for (const rel of ['showcase/tauri/sidecar/fish.mjs', 'showcase/tauri/sidecar/claudecode.mjs', 'showcase/tauri/sidecar/beats']) {
