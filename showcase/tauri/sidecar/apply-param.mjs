@@ -13,9 +13,11 @@ const repoRoot = path.resolve(sidecarDir, '..', '..', '..');
 function patchFile(relPath, fn) {
   const full = path.join(repoRoot, relPath);
   if (!fs.existsSync(full)) return;
-  const orig = fs.readFileSync(full, 'utf8');
+  const raw = fs.readFileSync(full, 'utf8');
+  // Normalize Windows CRLF -> LF so all multi-line and \n-anchored patches match on windows-latest runners
+  const orig = raw.replace(/\r\n/g, '\n');
   const next = fn(orig);
-  if (next !== orig) fs.writeFileSync(full, next, 'utf8');
+  if (next !== raw) fs.writeFileSync(full, next, 'utf8');
 }
 
 function removePath(relPath) {
@@ -325,6 +327,21 @@ for (const rel of ['showcase/panel/panel.js', 'showcase/onboarding/onboarding.js
 // 9. Remove Fish Audio & Claude runtime files
 for (const rel of ['showcase/tauri/sidecar/fish.mjs', 'showcase/tauri/sidecar/claudecode.mjs', 'showcase/tauri/sidecar/beats']) {
   removePath(rel);
+}
+
+// 10. Strict post-patch verification
+for (const rel of [
+  'showcase/tauri/sidecar/sidekick.mjs',
+  'showcase/tauri/sidecar/speaker.mjs',
+  'showcase/tauri/sidecar/brain.mjs',
+  'showcase/tauri/sidecar/agentrun.mjs',
+]) {
+  const full = path.join(repoRoot, rel);
+  if (!fs.existsSync(full)) continue;
+  const body = fs.readFileSync(full, 'utf8');
+  if (body.includes('./claudecode.mjs') || body.includes('./fish.mjs')) {
+    throw new Error(`apply-param verification failed: leftover removed import in ${rel}`);
+  }
 }
 
 console.log('Param Advanced Lite patches verified & applied (zero Fish/Claude/ONNX).');
