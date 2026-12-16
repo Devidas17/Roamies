@@ -32,6 +32,16 @@ patchFile('showcase/tauri/sidecar/platform.mjs', (s) =>
     .replace("export const hasWakeWord = (platform) => platform === 'darwin' || needsVoiceModel(platform);", "export const hasWakeWord = (platform) => platform === 'darwin' || platform === 'win32' || platform === 'linux';")
 );
 
+// 0b. providers.mjs — put Gemini #1 at top of key cards, remove Claude from Sign-In cards
+patchFile('showcase/tauri/sidecar/providers.mjs', (s) =>
+  s
+    .replace("const SIGN_IN_NAMES = { anthropic: ['Claude', 'Anthropic'], openai: ['ChatGPT', 'OpenAI'] };", "const SIGN_IN_NAMES = { openai: ['ChatGPT', 'OpenAI'] };")
+    .replace(
+      "export const keyCards = (authProviders, on) =>\n  authProviders.filter((p) => p.methods?.includes('apikey'))\n    .flatMap((p) => keyKinds(p).map(([id, name, billing]) => ({ id, name, billing, connected: !!on(id), link: KEY_LINKS[id] ?? null })));",
+      "export const keyCards = (authProviders, on) => {\n  const cards = authProviders.filter((p) => p.methods?.includes('apikey') && p.value !== 'anthropic')\n    .flatMap((p) => keyKinds(p).map(([id, name, billing]) => ({ id, name, billing, connected: !!on(id), link: KEY_LINKS[id] ?? null })));\n  return cards.sort((a, b) => (a.id === 'gemini' ? -1 : b.id === 'gemini' ? 1 : a.id === 'opencode' ? -1 : b.id === 'opencode' ? 1 : 0));\n};"
+    )
+);
+
 // 1. skills.mjs — ensure BUNDLED_SKILLS_DIR & seedDefaultSkills exist
 patchFile('showcase/tauri/sidecar/skills.mjs', (s) => {
   if (s.includes('seedDefaultSkills')) return s;
@@ -133,6 +143,23 @@ patchFile('showcase/tauri/sidecar/sidekick.mjs', (s) => {
   out = out.replace(/async function claudeCodeRoute\([^)]*\)\s*\{[\s\S]*?\n\}/, 'async function claudeCodeRoute() { return null; }');
   out = out.replace(/  if \(cc\) \{\n    const sid = session\?\.id;\n    agent = new ClaudeCodeAgent\(\{[\s\S]*?    return;\n  \}\n/, '');
   out = out.replace("size: 'default', look: 'classic', introDone: false,", "size: 'default', look: 'jarvis', introDone: false,");
+  out = out.replace(
+    "  provider: null, model: null, sound: true, allowActions: false, skipAllow: false, voice: true,\n  heavy: { code: '', computer: '', web: '', draw: '', agents: '' }, // hybrid models: a model for each kind of heavy job ('provider:model'), '' = the default model (route.mjs)\n  hybrid: false, // the master switch for hybrid models (a model per kind of job, or named in a request)",
+    "  provider: 'gemini', model: 'gemini-3.8-flash', sound: true, allowActions: false, skipAllow: false, voice: true,\n  heavy: { code: 'gemini:gemini-4-hydrogen', computer: 'gemini:gemini-4-hydrogen', web: 'gemini:gemini-4-hydrogen', draw: 'gemini:gemini-4-hydrogen', agents: 'gemini:gemini-4-hydrogen' },\n  hybrid: true,"
+  );
+  out = out.replace(
+    "  backups: false, // the master switch for backup models when one is at its limit or unavailable\n  fallbacks: ['', ''], // backup models, in order, for when the default hits its usage limit (limits.mjs)",
+    "  backups: true,\n  fallbacks: ['gemini:gemini-4-hydrogen', 'gemini:gemini-3.5-flash-lite'],"
+  );
+  out = out.replace(
+    "const defaultsByProvider = () => Object.fromEntries([...new Set(['gemini', 'openai', ...MENU_PROVIDERS])].map((p) => { try { return [p, getDefaultModel(p)?.id]; } catch { return [p, null]; } }));",
+    "const defaultsByProvider = () => Object.fromEntries([...new Set(['gemini', 'openai', ...MENU_PROVIDERS])].map((p) => { try { return [p, p === 'gemini' ? 'gemini-3.8-flash' : getDefaultModel(p)?.id]; } catch { return [p, null]; } }));"
+  );
+  out = out.replace("  anthropic: (cb, signal) => signInWithClaudeCode(auth, cb, { signal }),\n", '');
+  out = out.replace("const MENU_PROVIDERS = ['anthropic', 'openai', ...AUTH_PROVIDERS.map((p) => p.value), 'local'].filter((v, i, a) => a.indexOf(v) === i);", "const MENU_PROVIDERS = ['gemini', 'opencode', 'opencode-go', 'openai', ...AUTH_PROVIDERS.map((p) => p.value).filter((v) => v !== 'anthropic'), 'local'].filter((v, i, a) => a.indexOf(v) === i);");
+  out = out.replace("['anthropic', 'openai', 'gemini', ...MENU_PROVIDERS]", "['gemini', 'openai', ...MENU_PROVIDERS]");
+  out = out.replace("['anthropic', 'openai', 'gemini', ...MENU_PROVIDERS]", "['gemini', 'openai', ...MENU_PROVIDERS]");
+  out = out.replace("['anthropic', 'openai', 'gemini', ...MENU_PROVIDERS]", "['gemini', 'openai', ...MENU_PROVIDERS]");
   out = out.replace("tts: 'fish',", "tts: 'gemini_live',");
   out = out.replace("tts: 'gemini',", "tts: 'gemini_live',");
   out = out.replace(
@@ -378,6 +405,87 @@ patchFile('showcase/onboarding/onboarding.js', (s) =>
     .replace("on: () => state?.replies === 'voice' && replies.hasKey() && (state?.tts ?? 'fish') === replies.tts(),", "on: () => state?.replies === 'voice' && replies.hasKey() && (state?.tts ?? 'gemini_live') === replies.tts(),")
     .replace("showRow($('gvoice-row'), mode === 'voice' && t !== TTS.fish && saved);", "showRow($('gvoice-row'), mode === 'voice' && saved);")
     .replace("replies.tts() === 'gemini' && state?.geminiShared", "(replies.tts() === 'gemini' || replies.tts() === 'gemini_live') && state?.geminiShared")
+);
+
+
+// 8b. Complete Param Branding (strip all Roamies / Ken Kai watermarks from software UI & Windows installer)
+patchFile('showcase/tauri/src-tauri/tauri.conf.json', (s) => {
+  const cfg = JSON.parse(s);
+  cfg.productName = 'Param';
+  cfg.identifier = 'com.devidas17.param';
+  if (cfg.plugins?.updater) cfg.plugins.updater.endpoints = [];
+  return JSON.stringify(cfg, null, 2) + '\n';
+});
+
+patchFile('showcase/tauri/src-tauri/src/main.rs', (s) =>
+  s
+    .replaceAll('.title("Roamies")', '.title("Param")')
+    .replaceAll('.tooltip("Roamies")', '.tooltip("Param")')
+    .replaceAll('"/v", "Roamies"', '"/v", "Param"')
+);
+
+patchFile('showcase/panel/index.html', (s) =>
+  s
+    .replace('<title>Roamies</title>', '<title>Param</title>')
+    .replace('<h1 id="title">Roamies</h1>', '<h1 id="title">Param</h1>')
+    .replace('aria-label="Quit Roamies"', 'aria-label="Quit Param"')
+);
+
+patchFile('showcase/onboarding/index.html', (s) =>
+  s
+    .replace('<title>Welcome to Roamies</title>', '<title>Welcome to Param</title>')
+    .replace('Roamies panel', 'Param panel')
+    .replace('Hey Roamies', 'Hey Param')
+    .replace('the Roamies icon', 'the Param icon')
+);
+
+patchFile('showcase/desktop.html', (s) =>
+  s
+    .replace('<title>Roamies on the desktop</title>', '<title>Param on the desktop</title>')
+    .replace('aria-label="Roamies roaming the desktop"', 'aria-label="Param on the desktop"')
+);
+
+patchFile('showcase/panel/panel.js', (s) =>
+  s
+    .replace(
+      `  const KEN = [
+    ['Skool', 'Learn with Ken, or support him', 'https://www.skool.com/kenkai', "Open Ken Kai's Skool community"],
+    ['YouTube', '@kenkaidoesai', 'https://www.youtube.com/@kenkaidoesai', "Open Ken Kai's YouTube channel"],
+    ['TikTok', '@ggkenkai', 'https://www.tiktok.com/@ggkenkai', "Open Ken Kai's TikTok"],
+    ['Source code', 'Open source under AGPL-3.0', 'https://github.com/KenKaiii/Roamies', 'Open the Roamies source code on GitHub'],
+  ];`,
+      `  const KEN = [
+    ['Google AI Studio', 'Get or manage your Gemini API key', 'https://aistudio.google.com/apikey', 'Open Google AI Studio API keys'],
+    ['Source code', 'Param Desktop (AGPL-3.0)', 'https://github.com/Devidas17/Roamies', 'Open Param source code on GitHub'],
+  ];`
+    )
+    .replace(
+      "      const r = liveRoamie(cv, 100, 74, { look: 'ken', y: 0.55 });\n      const card = el('div', { className: 'maker' }, cv, el('span', {}, 'Ken Kai', el('small', { textContent: 'Creator of Roamies' })));",
+      "      const r = liveRoamie(cv, 100, 74, { look: 'jarvis', y: 0.55 });\n      const card = el('div', { className: 'maker' }, cv, el('span', {}, 'Param · परम', el('small', { textContent: 'Gemini 3.8 Flash + Gemini 4 Hydrogen' })));"
+    )
+    .replaceAll('Quit Roamies', 'Quit Param')
+    .replaceAll("Hey ${v.wakeName || 'Roamies'}", "Hey ${v.wakeName || 'Param'}")
+    .replaceAll("wakeName: 'Roamies'", "wakeName: 'Param'")
+    .replaceAll('from Roamies', 'from Param')
+    .replaceAll('Roamies ${', 'Param ${')
+    .replaceAll('Roamies panel', 'Param panel')
+);
+
+patchFile('showcase/tauri/sidecar/wakename.mjs', (s) =>
+  s.replace("export const DEFAULT_WAKE_NAME = 'Roamies';", "export const DEFAULT_WAKE_NAME = 'Param';")
+);
+
+patchFile('showcase/tauri/sidecar/about.mjs', (s) =>
+  s
+    .replaceAll('github.com/KenKaiii/Roamies', 'github.com/Devidas17/Roamies')
+    .replaceAll('By Ken Kai', 'Param Desktop')
+    .replaceAll('or send to Ken', '')
+    .replaceAll('Hey Roamies', 'Hey Param')
+    .replaceAll('Roamies', 'Param')
+);
+
+patchFile('showcase/tauri/sidecar/errors.mjs', (s) =>
+  s.replaceAll('Restart Roamies.', 'Restart Param.')
 );
 
 // 9. Remove Fish Audio & Claude runtime files

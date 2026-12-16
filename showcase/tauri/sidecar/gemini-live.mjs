@@ -6,7 +6,6 @@
 //  - 24 kHz 16-bit mono PCM native audio output + input/output transcriptions + barge-in interruption
 //  - Google Search grounding + Roamies tool calling (toolCall → toolResponse)
 //  - Drop-in GeminiLiveVoice adapter matching GeminiVoice (open/say/end/abort)
-//  - geminiTranscribeAudio (zero-ONNX Marathi/Hindi/English Ctrl+Alt STT via Gemini 2.5 Flash)
 
 export const GEMINI_LIVE_WS_BASE =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
@@ -329,7 +328,7 @@ export class GeminiLiveSession {
 
 /**
  * Drop-in speaker.mjs Voice adapter powered by Gemini Live WebSocket.
- * Matches GeminiVoice contract: open(), say(text), end(), abort().
+ * Matches GeminiVoice / FishVoice contract: open(), say(text), end(), abort().
  */
 export class GeminiLiveVoice {
   constructor({
@@ -423,7 +422,7 @@ export class GeminiLiveVoice {
  */
 export async function geminiTranscribeAudio(wavBase64, {
   key,
-  model = 'gemini-2.5-flash',
+  model = 'gemini-3.5-flash-lite',
   fetchImpl = fetch,
 } = {}) {
   if (!key) throw new Error('Gemini API key is required for speech transcription.');
