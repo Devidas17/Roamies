@@ -1,8 +1,9 @@
 // Idempotent Param Advanced Lite patcher for Devidas17/Roamies:
 //  - Strips Fish Audio, Claude SDK runtime imports, and 670 MB Parakeet/ONNX Runtime
-//  - Routes Ctrl+Alt Hold-to-Talk + Cursor Circling (ink.rs) straight to Gemini Audio transcription
+//  - Routes Ctrl+Alt Hold-to-Talk + Cursor Circling (ink.rs) straight to Gemini Audio transcription (gemini-3.5-flash-lite)
+//  - Sets Pro-plan dual Gemini defaults: gemini-3.8-flash (fast chat) + gemini-4-hydrogen (heavy jobs & backup)
 //  - Wires Gemini Live (Charon), One-Click Google Connect (8 tools), OpenCode, and Google Antigravity
-//  - Keeps 100% of Roamies's advanced desktop HUD, hotkeys, walkthroughs, charts, reminders, routines & tray
+//  - Complete Param rebrand across installer, Rust tray/windows, Panel, Onboarding, About, Diagnostics & Agent prompts
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,7 +33,7 @@ patchFile('showcase/tauri/sidecar/platform.mjs', (s) =>
     .replace("export const hasWakeWord = (platform) => platform === 'darwin' || needsVoiceModel(platform);", "export const hasWakeWord = (platform) => platform === 'darwin' || platform === 'win32' || platform === 'linux';")
 );
 
-// 0b. providers.mjs — put Gemini #1 at top of key cards, remove Claude from Sign-In cards
+// 0b. providers.mjs — put Gemini #1 at top of key cards, OpenCode #2, remove Claude from Sign-In & Key cards
 patchFile('showcase/tauri/sidecar/providers.mjs', (s) =>
   s
     .replace("const SIGN_IN_NAMES = { anthropic: ['Claude', 'Anthropic'], openai: ['ChatGPT', 'OpenAI'] };", "const SIGN_IN_NAMES = { openai: ['ChatGPT', 'OpenAI'] };")
@@ -116,7 +117,7 @@ patchFile('showcase/tauri/sidecar/tools.mjs', (s) => {
   return out;
 });
 
-// 5. sidekick.mjs — Param persona, Gemini Live, Gemini Audio STT, zero Fish/Claude runtime
+// 5. sidekick.mjs — Param persona, Pro Gemini defaults, Gemini Live, Gemini Audio STT, zero Fish/Claude/Roamies branding
 patchFile('showcase/tauri/sidecar/sidekick.mjs', (s) => {
   let out = s;
   out = out.replace("import { ClaudeCodeAgent, claudeCodeInstaller, closeSpare } from './claudecode.mjs';\n", 'const closeSpare = () => {};\n');
@@ -142,6 +143,7 @@ patchFile('showcase/tauri/sidecar/sidekick.mjs', (s) => {
   out = out.replace(/const claudeCode = claudeCodeInstaller\(\{[\s\S]*?\}\);/, 'const claudeCode = { binary: () => null, ensure: async () => null, status: () => ({ installed: false }) };');
   out = out.replace(/async function claudeCodeRoute\([^)]*\)\s*\{[\s\S]*?\n\}/, 'async function claudeCodeRoute() { return null; }');
   out = out.replace(/  if \(cc\) \{\n    const sid = session\?\.id;\n    agent = new ClaudeCodeAgent\(\{[\s\S]*?    return;\n  \}\n/, '');
+  out = out.replace("const UPDATE_REPO = 'KenKaiii/Roamies';", "const UPDATE_REPO = 'Devidas17/Roamies';");
   out = out.replace("size: 'default', look: 'classic', introDone: false,", "size: 'default', look: 'jarvis', introDone: false,");
   out = out.replace(
     "  provider: null, model: null, sound: true, allowActions: false, skipAllow: false, voice: true,\n  heavy: { code: '', computer: '', web: '', draw: '', agents: '' }, // hybrid models: a model for each kind of heavy job ('provider:model'), '' = the default model (route.mjs)\n  hybrid: false, // the master switch for hybrid models (a model per kind of job, or named in a request)",
@@ -157,9 +159,7 @@ patchFile('showcase/tauri/sidecar/sidekick.mjs', (s) => {
   );
   out = out.replace("  anthropic: (cb, signal) => signInWithClaudeCode(auth, cb, { signal }),\n", '');
   out = out.replace("const MENU_PROVIDERS = ['anthropic', 'openai', ...AUTH_PROVIDERS.map((p) => p.value), 'local'].filter((v, i, a) => a.indexOf(v) === i);", "const MENU_PROVIDERS = ['gemini', 'opencode', 'opencode-go', 'openai', ...AUTH_PROVIDERS.map((p) => p.value).filter((v) => v !== 'anthropic'), 'local'].filter((v, i, a) => a.indexOf(v) === i);");
-  out = out.replace("['anthropic', 'openai', 'gemini', ...MENU_PROVIDERS]", "['gemini', 'openai', ...MENU_PROVIDERS]");
-  out = out.replace("['anthropic', 'openai', 'gemini', ...MENU_PROVIDERS]", "['gemini', 'openai', ...MENU_PROVIDERS]");
-  out = out.replace("['anthropic', 'openai', 'gemini', ...MENU_PROVIDERS]", "['gemini', 'openai', ...MENU_PROVIDERS]");
+  out = out.replaceAll("['anthropic', 'openai', 'gemini', ...MENU_PROVIDERS]", "['gemini', 'openai', ...MENU_PROVIDERS]");
   out = out.replace("tts: 'fish',", "tts: 'gemini_live',");
   out = out.replace("tts: 'gemini',", "tts: 'gemini_live',");
   out = out.replace(
@@ -178,10 +178,8 @@ patchFile('showcase/tauri/sidecar/sidekick.mjs', (s) => {
     "  else if (id === 'gemini_live') { speech.setVoice(geminiVoice()); speech.setModel(config.geminiLiveModel ?? GEMINI_LIVE_MODEL); }\n  else { speech.setVoice(geminiVoice()); speech.setModel(config.geminiModel); }"
   );
   out = out.replace("if (tts().id === 'gemini') speech.setVoice(geminiVoice());", "if (tts().id === 'gemini' || tts().id === 'gemini_live') speech.setVoice(geminiVoice());");
-  out = out.replace("fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'),", "gemini_liveKey: hasVoiceKey('gemini_live') || hasVoiceKey('gemini'), geminiKey: hasVoiceKey('gemini') || hasVoiceKey('gemini_live'),");
-  out = out.replace("fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'),", "gemini_liveKey: hasVoiceKey('gemini_live') || hasVoiceKey('gemini'), geminiKey: hasVoiceKey('gemini') || hasVoiceKey('gemini_live'),");
-  out = out.replace("geminiShared: ttsKeys.gemini === 'shared',", "geminiShared: ttsKeys.gemini === 'shared' || ttsKeys.gemini_live === 'shared',");
-  out = out.replace("geminiShared: ttsKeys.gemini === 'shared',", "geminiShared: ttsKeys.gemini === 'shared' || ttsKeys.gemini_live === 'shared',");
+  out = out.replaceAll("fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'),", "gemini_liveKey: hasVoiceKey('gemini_live') || hasVoiceKey('gemini'), geminiKey: hasVoiceKey('gemini') || hasVoiceKey('gemini_live'),");
+  out = out.replaceAll("geminiShared: ttsKeys.gemini === 'shared',", "geminiShared: ttsKeys.gemini === 'shared' || ttsKeys.gemini_live === 'shared',");
   if (!out.includes('geminiLive:')) {
     out = out.replace(
       "geminiModel: GEMINI_MODEL, // Flash Lite (quick, cheaper) or Flash (studio quality)",
@@ -194,6 +192,28 @@ patchFile('showcase/tauri/sidecar/sidekick.mjs', (s) => {
     "  jarvis: 'a polite, unflappable British AI butler: precise and calm, with bone-dry understatement.',",
     "  jarvis: 'Hindi-dubbed Iron Man JARVIS style (your name is Param / परम): extremely polite, calm, razor-sharp, loyal, with subtle dry wit, addressing the user respectfully as Sir/सर. You speak any language the user uses, primarily Marathi and Hindi, and are most efficient, natural, and crisp in Marathi (मराठी) by default. Keep technical terms natural without forced translations.',"
   );
+  // Complete user-facing Param rebrand inside sidekick.mjs
+  out = out
+    .replaceAll('open Roamies again', 'open Param again')
+    .replace("description: 'Roamies manual: location, menus, panel, settings, updates, troubleshooting and creator.',", "description: 'Param manual: location, menus, panel, settings, updates, and troubleshooting.',")
+    .replace('their desktop companion in Roamies ${VERSION} by Ken Kai (Mac, Windows, Linux).', 'their desktop companion in Param ${VERSION} (Windows, Mac, Linux).')
+    .replace('For any Roamies question call about_roamies first.', 'For any Param question call about_roamies first.')
+    .replace('need the Roamies app', 'need the Param app')
+    .replace('find Roamies (listed as GG Coder)', 'find Param (listed as GG Coder)')
+    .replace("That isn't a Fish Audio voice ID. Paste the ID or the link from the voice's page on fish.audio.", 'Pick a Gemini voice from the Speaking settings.')
+    .replace("speech.model.endsWith('-free') ? \"Voice is on, on Fish Audio's free model since the account has no credit.\" : 'Voice is on. This is how I sound.'", "'Voice is on. This is how I sound.'")
+    .replace('switch Roamies on.', 'switch Param on.')
+    .replace('Roamies ${m.version} is out. Pick Get Roamies ${m.version}', 'Param ${m.version} is out. Pick Get Param ${m.version}')
+    .replace('Roamies ${m.version} is ready.', 'Param ${m.version} is ready.')
+    .replace('download page for Roamies ${m.version}.', 'download page for Param ${m.version}.')
+    .replace('Downloading Roamies ${m.version}…', 'Downloading Param ${m.version}…')
+    .replace('from a newer Roamies: update Roamies on this computer', 'from a newer Param: update Param on this computer')
+    .replace("['System', system], ['Roamies', app],", "['System', system], ['Param', app],")
+    .replace('github.com/KenKaiii/Roamies/issues', 'github.com/Devidas17/Roamies/issues')
+    .replace('Turn on Roamies in the Privacy settings', 'Turn on Param in the Privacy settings')
+    .replace("Roamies didn\\'t answer in time.", "Param didn\\'t answer in time.")
+    .replace('leave empty for Roamies', 'leave empty for Param');
+
   const voiceMarker = "  else if (m.type === 'voice' && m.text?.trim()) {";
   if (!out.includes('__PARAM_AUDIO_WAV__:') && out.includes(voiceMarker)) {
     const hook = `  else if (m.type === 'voice' && typeof m.text === 'string' && m.text.startsWith('__PARAM_AUDIO_WAV__:')) {
@@ -340,7 +360,7 @@ fn spawn_engine(tx: Sender<Ev>) -> (Sender<Job>, thread::JoinHandle<()>) {
   return m;
 });
 
-// 7. voice.rs, tauri.windows.conf.json, build.sh, bundle.sh — drop ONNX & Fish beats
+// 7. voice.rs, sidecar.rs, linux.rs, tauri.windows.conf.json, build.sh, bundle.sh — drop ONNX & Fish beats + rebrand Rust strings
 patchFile('showcase/tauri/src-tauri/src/voice.rs', (s) => {
   let out = s.replace(
     /\s*\/\/ Microsoft's ONNX Runtime[^\n]*\n\s*#\[cfg\(any\(windows, target_os = "linux"\)\)\]\n\s*if let Ok\(dir\) = app\.path\(\)\.resource_dir\(\) \{[\s\S]*?\n    \}\n/,
@@ -350,8 +370,22 @@ patchFile('showcase/tauri/src-tauri/src/voice.rs', (s) => {
     '    if matches!(msg.get("type").and_then(Value::as_str), Some("state" | "partial" | "level" | "final")) {\n        to_overlays(app, &ui);\n    }',
     '    if matches!(msg.get("type").and_then(Value::as_str), Some("state" | "partial" | "level" | "final")) {\n        if ui.get("text").and_then(Value::as_str).is_some_and(|t| t.starts_with("__PARAM_AUDIO_WAV__:")) {\n            ui["text"] = json!("ऐकत आहे...");\n        }\n        to_overlays(app, &ui);\n    }'
   );
+  out = out.replace('already used by the other Roamies shortcut', 'already used by the other Param shortcut');
   return out;
 });
+
+patchFile('showcase/tauri/src-tauri/src/sidecar.rs', (s) =>
+  s
+    .replaceAll('Roamies is missing a part; reinstall it', 'Param is missing a part; reinstall it')
+    .replace('Roamies failed to start: {e}', 'Param failed to start: {e}')
+    .replace('"Roamies stopped"', '"Param stopped"')
+);
+
+patchFile('showcase/tauri/src-tauri/src/linux.rs', (s) =>
+  s
+    .replace('https://github.com/KenKaiii/Roamies/releases/latest', 'https://github.com/Devidas17/Roamies/releases/latest')
+    .replace('Name=Roamies\\nComment=AI desktop companions', 'Name=Param\\nComment=Param AI desktop assistant')
+);
 
 patchFile('showcase/tauri/src-tauri/tauri.windows.conf.json', (s) => {
   const cfg = JSON.parse(s);
@@ -390,12 +424,16 @@ patchFile('showcase/panel/panel.js', (s) =>
     .replace("tts === 'gemini' && hasKey && state.geminiVoices?.length ?", "(tts === 'gemini' || tts === 'gemini_live') && hasKey && state.geminiVoices?.length ?")
     .replace("keyForm(tts, T, (key) => send({ type: `panel_${tts}key`, key }))", "keyForm(tts, T, (key) => send({ type: tts === 'gemini_live' ? 'panel_geminikey' : `panel_${tts}key`, key }))")
     .replace("armed('Remove', 'Confirm', `${tts}key-remove`, `${tts}key_remove`, `Remove the ${T} key`)", "armed('Remove', 'Confirm', `${tts}key-remove`, tts === 'gemini_live' ? 'geminikey_remove' : `${tts}key_remove`, `Remove the ${T} key`)")
+    .replace('Billed to your Fish Audio account.', 'Billed to your Google AI Studio account.')
+    .replace("placeholder: 'Voice ID or fish.audio link', 'aria-label': `Fish Audio voice ID for ${state.name}`", "placeholder: 'Gemini voice name', 'aria-label': `Gemini voice for ${state.name}`")
+    .replace("aria: `Use your own Fish Audio voice for ${state.name}`", "aria: `Use your own Gemini voice for ${state.name}`")
 );
 
 patchFile('showcase/onboarding/onboarding.js', (s) =>
   s
     .replace("['jarvis', 'JARVIS']", "['jarvis', 'Param']")
     .replace("jarvis: 'At your service.'", "jarvis: 'नमस्कार सर, परम तुमच्या सेवेत हजर आहे.'")
+    .replace("const FISH_URL = 'https://fish.audio/?fpr=o3gtlu';", "const FISH_URL = 'https://aistudio.google.com/apikey';")
     .replace(
       "    fish: { name: 'Fish Audio', link: FISH_URL, get: 'Get a free key (affiliate link)', note: 'Spoken replies are billed to your own Fish Audio account.', send: 'ob_fishkey' },",
       "    gemini_live: { name: 'Gemini Live', link: 'https://aistudio.google.com/apikey', get: 'Get a free key', note: 'Live Marathi/Hindi/English voice via Google AI Studio (free tier available).', send: 'ob_geminikey' },"
@@ -405,8 +443,12 @@ patchFile('showcase/onboarding/onboarding.js', (s) =>
     .replace("on: () => state?.replies === 'voice' && replies.hasKey() && (state?.tts ?? 'fish') === replies.tts(),", "on: () => state?.replies === 'voice' && replies.hasKey() && (state?.tts ?? 'gemini_live') === replies.tts(),")
     .replace("showRow($('gvoice-row'), mode === 'voice' && t !== TTS.fish && saved);", "showRow($('gvoice-row'), mode === 'voice' && saved);")
     .replace("replies.tts() === 'gemini' && state?.geminiShared", "(replies.tts() === 'gemini' || replies.tts() === 'gemini_live') && state?.geminiShared")
+    .replaceAll('Switch on Roamies', 'Switch on Param')
+    .replaceAll('Switch Roamies on!', 'Switch Param on!')
+    .replaceAll('Open Roamies at login', 'Open Param at login')
+    .replaceAll('open Roamies again from your apps', 'open Param again from your apps')
+    .replaceAll('the Roamies panel', 'the Param panel')
 );
-
 
 // 8b. Complete Param Branding (strip all Roamies / Ken Kai watermarks from software UI & Windows installer)
 patchFile('showcase/tauri/src-tauri/tauri.conf.json', (s) => {
@@ -422,6 +464,11 @@ patchFile('showcase/tauri/src-tauri/src/main.rs', (s) =>
     .replaceAll('.title("Roamies")', '.title("Param")')
     .replaceAll('.tooltip("Roamies")', '.tooltip("Param")')
     .replaceAll('"/v", "Roamies"', '"/v", "Param"')
+    .replaceAll('"Welcome to Roamies"', '"Welcome to Param"')
+    .replaceAll('"Restart Roamies"', '"Restart Param"')
+    .replaceAll('"Quit Roamies"', '"Quit Param"')
+    .replaceAll('"Starting Roamies…"', '"Starting Param…"')
+    .replaceAll('"failed to run Roamies"', '"failed to run Param"')
 );
 
 patchFile('showcase/panel/index.html', (s) =>
@@ -437,6 +484,8 @@ patchFile('showcase/onboarding/index.html', (s) =>
     .replace('Roamies panel', 'Param panel')
     .replace('Hey Roamies', 'Hey Param')
     .replace('the Roamies icon', 'the Param icon')
+    .replace('>Fish Audio API key<', '>Gemini API key<')
+    .replace('Spoken replies are billed to your own Fish Audio account.', 'Live Marathi/Hindi/English voice via Google AI Studio.')
 );
 
 patchFile('showcase/desktop.html', (s) =>
@@ -463,29 +512,93 @@ patchFile('showcase/panel/panel.js', (s) =>
       "      const r = liveRoamie(cv, 100, 74, { look: 'ken', y: 0.55 });\n      const card = el('div', { className: 'maker' }, cv, el('span', {}, 'Ken Kai', el('small', { textContent: 'Creator of Roamies' })));",
       "      const r = liveRoamie(cv, 100, 74, { look: 'jarvis', y: 0.55 });\n      const card = el('div', { className: 'maker' }, cv, el('span', {}, 'Param · परम', el('small', { textContent: 'Gemini 3.8 Flash + Gemini 4 Hydrogen' })));"
     )
+    .replaceAll('Confirm: quit Roamies', 'Confirm: quit Param')
     .replaceAll('Quit Roamies', 'Quit Param')
     .replaceAll("Hey ${v.wakeName || 'Roamies'}", "Hey ${v.wakeName || 'Param'}")
     .replaceAll("wakeName: 'Roamies'", "wakeName: 'Param'")
     .replaceAll('from Roamies', 'from Param')
     .replaceAll('Roamies ${', 'Param ${')
     .replaceAll('Roamies panel', 'Param panel')
+    .replaceAll('Working on the Roamies 1.0 launch', 'Working on the Param 1.0 launch')
+);
+
+patchFile('showcase/panel/whatsnew.json', () =>
+  JSON.stringify(
+    {
+      releases: [
+        {
+          version: '0.1.64',
+          date: '2026',
+          items: [
+            { kind: 'new', title: 'Param Desktop (Gemini Pro)', text: 'Gemini 3.8 Flash for instant answers + Gemini 4 Hydrogen for heavy coding, research, and screen automation.' },
+            { kind: 'new', title: 'Gemini Live Voice (Marathi & Hindi)', text: 'Real-time voice replies and Ctrl+Alt speech-to-text powered by Gemini — zero 670 MB offline voice downloads.' },
+            { kind: 'new', title: 'Google Connect, OpenCode & Antigravity', text: 'One-click Google Workspace tools plus 9 bundled Param skills ready out of the box.' },
+          ],
+        },
+      ],
+    },
+    null,
+    2
+  ) + '\n'
 );
 
 patchFile('showcase/tauri/sidecar/wakename.mjs', (s) =>
   s.replace("export const DEFAULT_WAKE_NAME = 'Roamies';", "export const DEFAULT_WAKE_NAME = 'Param';")
 );
 
-patchFile('showcase/tauri/sidecar/about.mjs', (s) =>
-  s
+// IMPORTANT: preserve JS export symbol `export const aboutRoamies` so sidekick.mjs import never breaks!
+patchFile('showcase/tauri/sidecar/about.mjs', (s) => {
+  const marker = 'export const aboutRoamies = (o) => ';
+  const idx = s.indexOf(marker);
+  if (idx === -1) return s;
+  const head = s.slice(0, idx + marker.length);
+  const body = s
+    .slice(idx + marker.length)
     .replaceAll('github.com/KenKaiii/Roamies', 'github.com/Devidas17/Roamies')
     .replaceAll('By Ken Kai', 'Param Desktop')
     .replaceAll('or send to Ken', '')
     .replaceAll('Hey Roamies', 'Hey Param')
+    .replace(
+      "Voice Provider: Fish Audio, Gemini or VoiceStudio. Fish Audio needs their own Fish Audio API key, added right there, and has Voice Model: Drama 3, the most expressive (acts out feelings, slower, pricier) or S2.1 Pro (a natural, quicker pace with less emotion, cheaper), billed to their Fish Audio account, in the look's own voice.",
+      'Voice Provider: Gemini Live, Gemini TTS or VoiceStudio. Gemini Live uses your Google AI Studio key for real-time Marathi, Hindi and English voice replies.'
+    )
     .replaceAll('Roamies', 'Param')
+    .replaceAll('github.com/Devidas17/Param', 'github.com/Devidas17/Roamies');
+  return head + body;
+});
+
+patchFile('showcase/tauri/sidecar/lite.mjs', (s) =>
+  s
+    .replace('in Roamies ${o.version} by Ken Kai.', 'in Param ${o.version}.')
+    .replace('For Roamies questions call about_roamies.', 'For Param questions call about_roamies.')
+);
+
+patchFile('showcase/tauri/sidecar/diagnostics.mjs', (s) =>
+  s
+    .replace('Roamies diagnostics\\nMade ${now.toISOString()} by Roamies ${version}.', 'Param diagnostics\\nMade ${now.toISOString()} by Param ${version}.')
+    .replace('Send this file to the Roamies developer: attach it to a GitHub issue (github.com/KenKaiii/Roamies/issues) or send it directly.', 'Attach this file to a GitHub issue (github.com/Devidas17/Roamies/issues) if needed.')
+    .replace('`roamies-diagnostics-', '`param-diagnostics-')
+);
+
+patchFile('showcase/tauri/sidecar/cardimage.mjs', (s) =>
+  s.replace('return `Roamies – ${t}', 'return `Param – ${t}')
+);
+
+patchFile('showcase/tauri/sidecar/agents.mjs', (s) =>
+  s
+    .replace('in Roamies, a desktop app.', 'in Param, a desktop app.')
+    .replace('# Roamies agents', '# Param agents')
+    .replaceAll("'Roamies closed'", "'Param closed'")
+);
+
+patchFile('showcase/tauri/sidecar/sync.mjs', (s) =>
+  s.replace('The sync folder was set up by a newer Roamies', 'The sync folder was set up by a newer Param')
 );
 
 patchFile('showcase/tauri/sidecar/errors.mjs', (s) =>
-  s.replaceAll('Restart Roamies.', 'Restart Param.')
+  s
+    .replaceAll('Restart Roamies.', 'Restart Param.')
+    .replace('`Roamies error ', '`Param error ')
 );
 
 // 9. Remove Fish Audio & Claude runtime files
@@ -507,5 +620,9 @@ for (const rel of [
     throw new Error(`apply-param verification failed: leftover removed import in ${rel}`);
   }
 }
+const aboutBody = fs.readFileSync(path.join(repoRoot, 'showcase/tauri/sidecar/about.mjs'), 'utf8');
+if (!aboutBody.includes('export const aboutRoamies =')) {
+  throw new Error('apply-param verification failed: about.mjs must export aboutRoamies');
+}
 
-console.log('Param Advanced Lite patches verified & applied (zero Fish/Claude/ONNX).');
+console.log('Param Advanced Lite patches verified & applied (zero Fish/Claude/ONNX, full Param rebrand).');
