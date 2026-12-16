@@ -144,7 +144,9 @@ patchFile('showcase/tauri/sidecar/sidekick.mjs', (s) => {
   out = out.replace(/async function claudeCodeRoute\([^)]*\)\s*\{[\s\S]*?\n\}/, 'async function claudeCodeRoute() { return null; }');
   out = out.replace(/  if \(cc\) \{\n    const sid = session\?\.id;\n    agent = new ClaudeCodeAgent\(\{[\s\S]*?    return;\n  \}\n/, '');
   out = out.replace("const UPDATE_REPO = 'KenKaiii/Roamies';", "const UPDATE_REPO = 'Devidas17/Roamies';");
+  out = out.replace("await refreshAuth(); ensureModel(); agent = null;", "limits.clear(provider); for (const { key: lk } of limits.list()) if (lk.startsWith(provider + ':')) limits.clear(lk); await refreshAuth(); ensureModel(); agent = null;");
   out = out.replace("size: 'default', look: 'classic', introDone: false,", "size: 'default', look: 'jarvis', introDone: false,");
+  out = out.replace("notch: 'off',", "notch: 'drop',");
   out = out.replace(
     "  provider: null, model: null, sound: true, allowActions: false, skipAllow: false, voice: true,\n  heavy: { code: '', computer: '', web: '', draw: '', agents: '' }, // hybrid models: a model for each kind of heavy job ('provider:model'), '' = the default model (route.mjs)\n  hybrid: false, // the master switch for hybrid models (a model per kind of job, or named in a request)",
     "  provider: 'gemini', model: 'gemini-3.8-flash', sound: true, allowActions: false, skipAllow: false, voice: true,\n  heavy: { code: 'gemini:gemini-4-hydrogen', computer: 'gemini:gemini-4-hydrogen', web: 'gemini:gemini-4-hydrogen', draw: 'gemini:gemini-4-hydrogen', agents: 'gemini:gemini-4-hydrogen' },\n  hybrid: true,"
@@ -160,8 +162,7 @@ patchFile('showcase/tauri/sidecar/sidekick.mjs', (s) => {
   out = out.replace("  anthropic: (cb, signal) => signInWithClaudeCode(auth, cb, { signal }),\n", '');
   out = out.replace("const MENU_PROVIDERS = ['anthropic', 'openai', ...AUTH_PROVIDERS.map((p) => p.value), 'local'].filter((v, i, a) => a.indexOf(v) === i);", "const MENU_PROVIDERS = ['gemini', 'opencode', 'opencode-go', 'openai', ...AUTH_PROVIDERS.map((p) => p.value).filter((v) => v !== 'anthropic'), 'local'].filter((v, i, a) => a.indexOf(v) === i);");
   out = out.replaceAll("['anthropic', 'openai', 'gemini', ...MENU_PROVIDERS]", "['gemini', 'openai', ...MENU_PROVIDERS]");
-  out = out.replace("tts: 'fish',", "tts: 'gemini_live',");
-  out = out.replace("tts: 'gemini',", "tts: 'gemini_live',");
+  out = out.replace("tts: 'fish',", "tts: 'gemini',");
   out = out.replace(
     "const TTS = {\n  fish: { id: 'fish', name: 'Fish Audio', secret: 'fish-audio', site: 'fish.audio' },\n  gemini: { id: 'gemini', name: 'Gemini', secret: 'gemini-tts', site: 'aistudio.google.com' },",
     "const TTS = {\n  gemini_live: { id: 'gemini_live', name: 'Gemini Live', secret: 'gemini-tts', site: 'aistudio.google.com' },\n  gemini: { id: 'gemini', name: 'Gemini', secret: 'gemini-tts', site: 'aistudio.google.com' },"
@@ -186,6 +187,7 @@ patchFile('showcase/tauri/sidecar/sidekick.mjs', (s) => {
       "geminiModel: GEMINI_MODEL, // Flash Lite (quick, cheaper) or Flash (studio quality)\n  geminiLive: true,\n  geminiLiveModel: GEMINI_LIVE_MODEL,\n  geminiLiveScreenIntervalMs: 1500,"
     );
   }
+  out = out.replace("['classic', 'Roamie', DEFAULT_VOICE],", "['classic', 'Spark', DEFAULT_VOICE],");
   out = out.replace("['jarvis', 'JARVIS', 'e13fa398a7f445a685316a3de6089ce7'],", "['jarvis', 'Param', 'e13fa398a7f445a685316a3de6089ce7'],");
   out = out.replace("jarvis: 'At your service.',", "jarvis: 'नमस्कार सर, परम तुमच्या सेवेत हजर आहे.',");
   out = out.replace(
@@ -407,6 +409,7 @@ patchFile('showcase/tauri/sidecar/bundle.sh', (s) =>
 // 8. panel.js & onboarding.js — full Gemini Live UI wiring (zero Fish Audio UI)
 patchFile('showcase/panel/panel.js', (s) =>
   s
+    .replace("['classic', 'Roamie']", "['classic', 'Spark']")
     .replace("['jarvis', 'JARVIS']", "['jarvis', 'Param']")
     .replace("jarvis: 'At your service.'", "jarvis: 'नमस्कार सर, परम तुमच्या सेवेत हजर आहे.'")
     .replace("const TTS_NAMES = { fish: 'Fish Audio', gemini: 'Gemini', voicestudio: 'VoiceStudio' };", "const TTS_NAMES = { gemini_live: 'Gemini Live', gemini: 'Gemini TTS', voicestudio: 'VoiceStudio' };")
@@ -431,6 +434,7 @@ patchFile('showcase/panel/panel.js', (s) =>
 
 patchFile('showcase/onboarding/onboarding.js', (s) =>
   s
+    .replace("['classic', 'Roamie']", "['classic', 'Spark']")
     .replace("['jarvis', 'JARVIS']", "['jarvis', 'Param']")
     .replace("jarvis: 'At your service.'", "jarvis: 'नमस्कार सर, परम तुमच्या सेवेत हजर आहे.'")
     .replace("const FISH_URL = 'https://fish.audio/?fpr=o3gtlu';", "const FISH_URL = 'https://aistudio.google.com/apikey';")
@@ -448,6 +452,14 @@ patchFile('showcase/onboarding/onboarding.js', (s) =>
     .replaceAll('Open Roamies at login', 'Open Param at login')
     .replaceAll('open Roamies again from your apps', 'open Param again from your apps')
     .replaceAll('the Roamies panel', 'the Param panel')
+);
+
+
+patchFile('showcase/tauri/src-tauri/Cargo.toml', (s) =>
+  s
+    .replace('description = "Roamies: AI desktop companions"', 'description = "Param: AI desktop assistant"')
+    .replace('repository = "https://github.com/KenKaiii/Roamies"', 'repository = "https://github.com/Devidas17/Roamies"')
+    .replace('homepage = "https://github.com/KenKaiii/Roamies"\n', '')
 );
 
 // 8b. Complete Param Branding (strip all Roamies / Ken Kai watermarks from software UI & Windows installer)
@@ -558,10 +570,7 @@ patchFile('showcase/tauri/sidecar/about.mjs', (s) => {
     .replaceAll('By Ken Kai', 'Param Desktop')
     .replaceAll('or send to Ken', '')
     .replaceAll('Hey Roamies', 'Hey Param')
-    .replace(
-      "Voice Provider: Fish Audio, Gemini or VoiceStudio. Fish Audio needs their own Fish Audio API key, added right there, and has Voice Model: Drama 3, the most expressive (acts out feelings, slower, pricier) or S2.1 Pro (a natural, quicker pace with less emotion, cheaper), billed to their Fish Audio account, in the look's own voice.",
-      'Voice Provider: Gemini Live, Gemini TTS or VoiceStudio. Gemini Live uses your Google AI Studio key for real-time Marathi, Hindi and English voice replies.'
-    )
+    .replaceAll('Voice Provider: Fish Audio, Gemini or VoiceStudio.', 'Voice Provider: Gemini Live, Gemini TTS or VoiceStudio.')
     .replaceAll('Roamies', 'Param')
     .replaceAll('github.com/Devidas17/Param', 'github.com/Devidas17/Roamies');
   return head + body;
